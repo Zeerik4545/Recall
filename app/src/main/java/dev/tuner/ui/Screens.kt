@@ -36,6 +36,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Coffee
@@ -98,7 +100,7 @@ import dev.tuner.tiles.SoundModeTile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class Screen { HOME, VOLUME, EDGE, TILES, PICK_APPS }
+private enum class Screen { HOME, VOLUME, EDGE, TILES, PICK_APPS, CHARGE, HISTORY }
 
 @Composable
 fun TunerApp() {
@@ -112,13 +114,15 @@ fun TunerApp() {
         Screen.EDGE -> EdgeScreen(onBack = { screen = Screen.HOME }, onPick = { screen = Screen.PICK_APPS })
         Screen.TILES -> TilesScreen { screen = Screen.HOME }
         Screen.PICK_APPS -> PickAppsScreen { screen = Screen.EDGE }
+        Screen.CHARGE -> ChargeScreen { screen = Screen.HOME }
+        Screen.HISTORY -> HistoryScreen { screen = Screen.HOME }
     }
 }
 
 // ---------- Shared pieces ----------
 
 @Composable
-private fun Page(title: String, onBack: (() -> Unit)?, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+internal fun Page(title: String, onBack: (() -> Unit)?, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -140,7 +144,7 @@ private fun Page(title: String, onBack: (() -> Unit)?, content: androidx.compose
 }
 
 @Composable
-private fun Section(title: String) {
+internal fun Section(title: String) {
     Text(
         title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 6.dp, top = 12.dp),
@@ -148,14 +152,14 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun Group(content: @Composable () -> Unit) {
+internal fun Group(content: @Composable () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 6.dp)) { content() }
     }
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -170,7 +174,7 @@ private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enable
 }
 
 @Composable
-private fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -186,7 +190,7 @@ private fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selecte
 }
 
 @Composable
-private fun rememberServiceRunning(): Boolean {
+internal fun rememberServiceRunning(): Boolean {
     val running by TunerService.running.collectAsStateWithLifecycle()
     return running
 }
@@ -228,6 +232,19 @@ private fun HomeScreen(go: (Screen) -> Unit) {
                 Icons.Rounded.TouchApp, "Edge panel", "Swipe from the edge for apps and tools",
                 checked = settings.edgeEnabled, enabled = running,
                 onCheck = Prefs::setEdgeEnabled, onOpen = { go(Screen.EDGE) },
+            )
+        }
+        item {
+            ModuleCard(
+                Icons.Rounded.BatteryChargingFull, "Charging animation", "Plays when you plug in, ${settings.chargeStyle.label.lowercase()} style",
+                checked = settings.chargeEnabled, enabled = running,
+                onCheck = Prefs::setChargeEnabled, onOpen = { go(Screen.CHARGE) },
+            )
+        }
+        item {
+            ModuleCard(
+                Icons.Rounded.History, "Notification history", "Every notification, including deleted messages",
+                checked = null, enabled = true, onCheck = {}, onOpen = { go(Screen.HISTORY) },
             )
         }
         item {
@@ -389,7 +406,7 @@ private fun VolumeScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun NeedsService() {
+internal fun NeedsService() {
     val context = LocalContext.current
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -460,7 +477,7 @@ private fun EdgeScreen(onBack: () -> Unit, onPick: () -> Unit) {
 private data class AppEntry(val pkg: String, val label: String)
 
 @Composable
-private fun appIcon(pkg: String): ImageBitmap? {
+internal fun appIcon(pkg: String): ImageBitmap? {
     val context = LocalContext.current
     val icon by produceState<ImageBitmap?>(null, pkg) {
         value = withContext(Dispatchers.IO) {

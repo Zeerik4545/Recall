@@ -31,11 +31,14 @@ class TunerService : AccessibilityService() {
         private set
     lateinit var caffeine: Caffeine
         private set
+    lateinit var charge: ChargeModule
+        private set
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             volume.hide()
             edge.close()
+            charge.dismiss()
             caffeine.set(false) // Caffeine lasts until the screen goes off
         }
     }
@@ -54,10 +57,12 @@ class TunerService : AccessibilityService() {
         volume = VolumeModule(this, scope)
         edge = EdgeModule(this, scope)
         caffeine = Caffeine(this)
+        charge = ChargeModule(this, scope)
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
         settingsJob = scope.launch {
             Prefs.settings.collect { s ->
                 edge.apply(s)
+                charge.apply(s.chargeEnabled)
                 if (s.volumeEnabled) volume.prepare() else volume.destroy()
             }
         }
@@ -72,6 +77,7 @@ class TunerService : AccessibilityService() {
             runCatching { unregisterReceiver(screenOff) }
             volume.destroy()
             edge.destroy()
+            charge.destroy()
             caffeine.set(false)
         }
     }
