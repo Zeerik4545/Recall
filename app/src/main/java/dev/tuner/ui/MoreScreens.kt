@@ -77,7 +77,7 @@ internal fun ChargeScreen(onBack: () -> Unit) {
     val running = rememberServiceRunning()
     Page("Charging animation", onBack) {
         if (!running) item { NeedsService() }
-        item { Group { SwitchRow("Play when plugged in", "Tap it to close it early", s.chargeEnabled, running, Prefs::setChargeEnabled) } }
+        item { Group { SwitchRow("Play when plugged in", "Tap it to close it early", s.chargeEnabled, running, onChange = Prefs::setChargeEnabled) } }
         item {
             FilledTonalButton(
                 onClick = { TunerService.instance?.charge?.play(force = true) },
@@ -88,8 +88,8 @@ internal fun ChargeScreen(onBack: () -> Unit) {
         item { Section("Look") }
         item {
             Group {
-                ChoiceRow("Style", ChargeStyle.entries.map { it to it.label }, s.chargeStyle, Prefs::setChargeStyle)
-                ChoiceRow("Show for", listOf(2000 to "2 s", 3000 to "3 s", 5000 to "5 s"), s.chargeDurationMs, Prefs::setChargeDuration)
+                ChoiceRow("Style", ChargeStyle.entries.map { it to it.label }, s.chargeStyle, onSelect = Prefs::setChargeStyle)
+                ChoiceRow("Show for", listOf(2000 to "2 s", 3000 to "3 s", 5000 to "5 s"), s.chargeDurationMs, onSelect = Prefs::setChargeDuration)
             }
         }
         item {

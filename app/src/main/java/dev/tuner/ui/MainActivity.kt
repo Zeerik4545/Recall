@@ -6,6 +6,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import dev.tuner.R
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
@@ -50,7 +59,9 @@ fun RecallTheme(content: @Composable () -> Unit) {
             else -> seededScheme(settings.accent, dark)
         }
     }
-    MaterialExpressiveTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive(), content = content)
+    MaterialExpressiveTheme(
+        colorScheme = scheme, motionScheme = MotionScheme.expressive(), typography = RecallType, content = content,
+    )
 }
 
 /** A colour with the seed's hue, at the given saturation and lightness (0–1). */
@@ -121,6 +132,45 @@ private fun seededScheme(seed: Int, dark: Boolean): ColorScheme = if (dark) {
         onSurfaceVariant = tone(seed, 0.30f, 0.10f),
         outline = tone(seed, 0.48f, 0.08f),
         outlineVariant = tone(seed, 0.80f, 0.10f),
+    )
+}
+
+// ---------- Type: Google Sans Flex, the font Material 3 Expressive is drawn in ----------
+
+@OptIn(ExperimentalTextApi::class)
+private fun flex(weight: Int, width: Float, round: Float) = Font(
+    R.font.google_sans_flex, FontWeight(weight),
+    variationSettings = FontVariation.Settings(
+        FontVariation.weight(weight), FontVariation.width(width), FontVariation.Setting("ROND", round),
+    ),
+)
+
+/** Big, rounded and a little wide: for display, headline and emphasized titles. */
+private val Chunky = FontFamily((300..900 step 100).map { flex(it, 108f, 100f) })
+
+/** Calmer for reading. */
+private val Reading = FontFamily((300..800 step 100).map { flex(it, 100f, 30f) })
+
+private val RecallType: Typography = Typography().let { t ->
+    fun TextStyle.chunky(w: Int, size: Int? = null) =
+        copy(fontFamily = Chunky, fontWeight = FontWeight(w), fontSize = size?.sp ?: fontSize, letterSpacing = 0.sp)
+    fun TextStyle.read(w: Int = 400) = copy(fontFamily = Reading, fontWeight = FontWeight(w))
+    Typography(
+        displayLarge = t.displayLarge.chunky(500), displayMedium = t.displayMedium.chunky(500), displaySmall = t.displaySmall.chunky(500),
+        headlineLarge = t.headlineLarge.chunky(500), headlineMedium = t.headlineMedium.chunky(500), headlineSmall = t.headlineSmall.chunky(500),
+        titleLarge = t.titleLarge.chunky(500), titleMedium = t.titleMedium.read(500), titleSmall = t.titleSmall.read(500),
+        bodyLarge = t.bodyLarge.read(), bodyMedium = t.bodyMedium.read(), bodySmall = t.bodySmall.read(),
+        labelLarge = t.labelLarge.read(600), labelMedium = t.labelMedium.read(600), labelSmall = t.labelSmall.read(600),
+        displayLargeEmphasized = t.displayLargeEmphasized.chunky(800), displayMediumEmphasized = t.displayMediumEmphasized.chunky(800),
+        displaySmallEmphasized = t.displaySmallEmphasized.chunky(800),
+        headlineLargeEmphasized = t.headlineLargeEmphasized.chunky(750), headlineMediumEmphasized = t.headlineMediumEmphasized.chunky(750),
+        headlineSmallEmphasized = t.headlineSmallEmphasized.chunky(750),
+        titleLargeEmphasized = t.titleLargeEmphasized.chunky(700), titleMediumEmphasized = t.titleMediumEmphasized.chunky(700),
+        titleSmallEmphasized = t.titleSmallEmphasized.chunky(700),
+        bodyLargeEmphasized = t.bodyLargeEmphasized.read(600), bodyMediumEmphasized = t.bodyMediumEmphasized.read(600),
+        bodySmallEmphasized = t.bodySmallEmphasized.read(600),
+        labelLargeEmphasized = t.labelLargeEmphasized.chunky(700), labelMediumEmphasized = t.labelMediumEmphasized.chunky(700),
+        labelSmallEmphasized = t.labelSmallEmphasized.chunky(700),
     )
 }
 

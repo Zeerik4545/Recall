@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.ButtonDefaults
@@ -141,17 +142,16 @@ fun TunerApp() {
     // Going back from Extras lands on History, like most apps with tabs.
     BackHandler(stack.size == 1 && route.name != "history") { tab("history") }
 
-    val nav: @Composable () -> Unit = { RecallNavBar(route.name) { tab(it) } }
     when (route.name) {
         "history" -> HistoryFeed(
-            bottomBar = nav,
+            toolbar = { onSearch -> RecallToolbar("history", { tab(it) }, onSearch) },
             openThread = { pkg, title -> go(Route("thread", pkg, title)) },
             openSettings = { go(Route("history_settings")) },
         )
         "thread" -> ThreadScreen(route.a, route.b, ::back)
         "history_settings" -> HistorySettingsScreen(::back) { go(Route("choose_apps")) }
         "choose_apps" -> ChooseAppsScreen(::back)
-        "extras" -> ExtrasScreen(nav) { go(Route(it)) }
+        "extras" -> ExtrasScreen({ RecallToolbar("extras", { t -> tab(t) }, { tab("history") }) }) { go(Route(it)) }
         "edge" -> EdgeScreen(onBack = ::back, onPick = { go(Route("pick_apps")) })
         "pick_apps" -> PickAppsScreen(::back)
         "tiles" -> TilesScreen(::back)
@@ -169,7 +169,7 @@ internal fun rememberServiceRunning(): Boolean {
 // ---------- Extras ----------
 
 @Composable
-private fun ExtrasScreen(bottomBar: @Composable () -> Unit, open: (String) -> Unit) {
+private fun ExtrasScreen(toolbar: @Composable () -> Unit, open: (String) -> Unit) {
     val context = LocalContext.current
     val settings by Prefs.settings.collectAsStateWithLifecycle()
     val running = rememberServiceRunning()
@@ -179,25 +179,38 @@ private fun ExtrasScreen(bottomBar: @Composable () -> Unit, open: (String) -> Un
         onPauseOrDispose {}
     }
 
-    Page("Extras", onBack = null, subtitle = "More for your phone", bottomBar = bottomBar) {
+    Page("Extras", onBack = null, subtitle = "More for your phone", bottomOverlay = { toolbar() }) {
         if (!running) item { ServiceCard(context) }
         item {
-            Group {
-                ModuleRow(
-                    MaterialShapes.Cookie9Sided, Icons.Rounded.BatteryChargingFull, "Charging animation",
-                    "Plays when you plug in · ${settings.chargeStyle.label}",
-                    checked = settings.chargeEnabled, enabled = running,
-                    onCheck = Prefs::setChargeEnabled, onOpen = { open("charge") },
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ModuleTile(
+                    Modifier.weight(1f), Tone.PRIMARY, MaterialShapes.Cookie9Sided, Icons.Rounded.BatteryChargingFull,
+                    "Charging", settings.chargeStyle.label + " animation",
+                    checked = settings.chargeEnabled, enabled = running, onCheck = Prefs::setChargeEnabled, onOpen = { open("charge") },
                 )
-                ModuleRow(
-                    MaterialShapes.Clover4Leaf, Icons.Rounded.TouchApp, "Edge panel", "Swipe from the edge for apps and tools",
-                    checked = settings.edgeEnabled, enabled = running,
-                    onCheck = Prefs::setEdgeEnabled, onOpen = { open("edge") },
+                ModuleTile(
+                    Modifier.weight(1f), Tone.TERTIARY, MaterialShapes.Clover4Leaf, Icons.Rounded.TouchApp,
+                    "Edge panel", "Apps and tools",
+                    checked = settings.edgeEnabled, enabled = running, onCheck = Prefs::setEdgeEnabled, onOpen = { open("edge") },
                 )
-                ModuleRow(
-                    MaterialShapes.Sunny, Icons.Rounded.GridView, "Quick tiles", "Caffeine, lock, screenshot and sound mode",
-                    checked = null, enabled = true, onCheck = {}, onOpen = { open("tiles") },
-                )
+            }
+        }
+        item {
+            val source = remember { MutableInteractionSource() }
+            Surface(
+                onClick = { open("tiles") }, interactionSource = source,
+                color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(36.dp),
+                modifier = Modifier.fillMaxWidth().pressScale(source),
+            ) {
+                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ShapeIcon(MaterialShapes.Sunny, Icons.Rounded.GridView, 60.dp, MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.onSecondary)
+                    Spacer(Modifier.width(18.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Quick tiles", style = MaterialTheme.typography.titleLargeEmphasized)
+                        Text("Caffeine, lock, screenshot, sound mode", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
+                }
             }
         }
 
@@ -209,7 +222,7 @@ private fun ExtrasScreen(bottomBar: @Composable () -> Unit, open: (String) -> Un
             item {
                 Group {
                     LinkRow(
-                        "Allow silent mode",
+                        "Allow silent mode", icon = RowIcon(MaterialShapes.Pill, Icons.Rounded.DoNotDisturbOn, Tone.SECONDARY), subtitle =
                         "Lets the Sound mode tile switch the phone to silent. Without it, the tile switches between ring and vibrate.",
                     ) { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
                 }
@@ -228,11 +241,12 @@ private fun AccentPicker(current: Int) {
                 val wallpaper = c == WALLPAPER_ACCENT
                 val swatch = if (wallpaper) dynamicDarkColorScheme(LocalContext.current).primary else Color(c)
                 // The chosen swatch morphs from a circle into a cookie.
-                val size by animateDpAsState(if (sel) 46.dp else 38.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "swatch")
+                val size by animateDpAsState(if (sel) 48.dp else 38.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "swatch")
+                val shape = rememberMorphShape(MaterialShapes.Circle, MaterialShapes.Cookie9Sided, sel)
                 Box(
                     Modifier
                         .size(size)
-                        .clip(if (sel) MaterialShapes.Cookie9Sided.toShape() else CircleShape)
+                        .clip(shape)
                         .background(swatch)
                         .clickable { Prefs.setAccent(c) },
                     contentAlignment = Alignment.Center,
@@ -283,6 +297,30 @@ private fun openAccessibility(context: Context) {
 }
 
 @Composable
+private fun ModuleTile(
+    modifier: Modifier, tone: Tone, shape: RoundedPolygon, icon: ImageVector, title: String, subtitle: String,
+    checked: Boolean, enabled: Boolean, onCheck: (Boolean) -> Unit, onOpen: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onOpen, interactionSource = source,
+        color = tone.container(), contentColor = tone.onContainer(), shape = RoundedCornerShape(36.dp),
+        modifier = modifier.pressScale(source),
+    ) {
+        Column(Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                ShapeIcon(shape, icon, 60.dp, tone.strong(), MaterialTheme.colorScheme.surface)
+                Spacer(Modifier.weight(1f))
+                RecallSwitch(checked, onCheck, enabled)
+            }
+            Spacer(Modifier.height(28.dp))
+            Text(title, style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 1)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
 private fun ModuleRow(
     shape: RoundedPolygon, icon: ImageVector, title: String, subtitle: String,
     checked: Boolean?, enabled: Boolean, onCheck: (Boolean) -> Unit, onOpen: () -> Unit,
@@ -320,7 +358,7 @@ private fun EdgeScreen(onBack: () -> Unit, onPick: () -> Unit) {
     var position by remember { mutableFloatStateOf(s.edgePosition) }
     Page("Edge panel", onBack) {
         if (!running) item { NeedsService() }
-        item { Group { SwitchRow("Show the edge handle", "Swipe in from it, or tap it, to open the panel", s.edgeEnabled, running, Prefs::setEdgeEnabled) } }
+        item { Group { SwitchRow("Show the edge handle", "Swipe in from it, or tap it, to open the panel", s.edgeEnabled, running, onChange = Prefs::setEdgeEnabled) } }
         item {
             FilledTonalButton(onClick = { TunerService.instance?.edge?.openPanel() }, enabled = running && s.edgeEnabled, modifier = Modifier.fillMaxWidth().height(56.dp), shapes = ButtonDefaults.shapes()) {
                 Text("Open the panel")
@@ -329,7 +367,7 @@ private fun EdgeScreen(onBack: () -> Unit, onPick: () -> Unit) {
         item { Section("Handle") }
         item {
             Group {
-                ChoiceRow("Side", listOf(Side.LEFT to "Left", Side.RIGHT to "Right"), s.edgeSide, Prefs::setEdgeSide)
+                ChoiceRow("Side", listOf(Side.LEFT to "Left", Side.RIGHT to "Right"), s.edgeSide, onSelect = Prefs::setEdgeSide)
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text("Height on screen", style = MaterialTheme.typography.titleMedium)
                     Slider(

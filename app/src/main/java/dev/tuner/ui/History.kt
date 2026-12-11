@@ -3,6 +3,28 @@
 package dev.tuner.ui
 
 import android.app.NotificationManager
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -180,10 +202,11 @@ private fun AppIcon(pkg: String, size: Int) {
 }
 
 @Composable
-internal fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String) {
+internal fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
     TextField(
-        value, onChange, Modifier.fillMaxWidth(),
-        placeholder = { Text(placeholder) }, singleLine = true, shape = CircleShape,
+        value, onChange, modifier.fillMaxWidth().height(60.dp),
+        placeholder = { Text(placeholder, style = MaterialTheme.typography.bodyLargeEmphasized) }, singleLine = true, shape = CircleShape,
+        textStyle = MaterialTheme.typography.bodyLargeEmphasized,
         leadingIcon = { Icon(Icons.Rounded.Search, null) },
         trailingIcon = { if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Rounded.Close, "Clear") } },
         colors = TextFieldDefaults.colors(
@@ -221,10 +244,11 @@ private fun groupEntries(list: List<Entry>): List<EntryGroup> {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HistoryFeed(
-    bottomBar: @Composable () -> Unit,
+    toolbar: @Composable (onSearch: () -> Unit) -> Unit,
     openThread: (pkg: String, title: String) -> Unit,
     openSettings: () -> Unit,
 ) {
+    val searchFocus = remember { FocusRequester() }
     val context = LocalContext.current
     val db = remember { HistoryDb.get(context) }
     val s by Prefs.settings.collectAsStateWithLifecycle()
@@ -270,47 +294,55 @@ internal fun HistoryFeed(
 
     Page(
         "Recall", onBack = null,
-        subtitle = when {
-            !granted -> "Not saving yet"
-            !s.historySaving -> "Paused · $total saved"
-            else -> "$today today · $total saved"
-        },
-        bottomBar = bottomBar, snackbar = snack, state = listState, spacing = SegmentGap,
-        actions = { IconButton(onClick = openSettings) { Icon(Icons.Rounded.Settings, "History settings") } },
-        floatingActionButton = {
-            AnimatedVisibility(showTop, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
-                SmallFloatingActionButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
-                    Icon(Icons.Rounded.ArrowUpward, "Back to top")
+        snackbar = snack, state = listState, spacing = SegmentGap,
+        bottomOverlay = {
+            toolbar {
+                scope.launch {
+                    listState.animateScrollToItem(0)
+                    runCatching { searchFocus.requestFocus() }
                 }
             }
+        },
+        actions = {
+            AnimatedVisibility(showTop, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) { Icon(Icons.Rounded.ArrowUpward, "Back to top") }
+            }
+            IconButton(onClick = openSettings) { Icon(Icons.Rounded.Settings, "History settings") }
         },
     ) {
         when {
             !granted -> item { AccessCard() }
             !s.historySaving -> item { PausedCard() }
+            else -> item { Box(Modifier.padding(bottom = 12.dp)) { Hero(today, total, apps.size) } }
         }
-        item { Box(Modifier.padding(top = 4.dp, bottom = 8.dp)) { SearchField(search, { search = it }, "Search notifications") } }
-        if (apps.size > 1) item { Box(Modifier.padding(bottom = 4.dp)) { AppChips(apps, app) { app = it } } }
+        item {
+            Box(Modifier.padding(bottom = 8.dp)) {
+                SearchField(search, { search = it }, "Search notifications", Modifier.focusRequester(searchFocus))
+            }
+        }
+        if (apps.size > 1) item { Box(Modifier.padding(bottom = 4.dp)) { AppBubbles(apps, app) { app = it } } }
 
         val list = groups
         when {
             list == null -> item {
-                Box(Modifier.fillMaxWidth().padding(top = 64.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
+                Box(Modifier.fillMaxWidth().padding(top = 64.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(72.dp)) }
             }
             list.isEmpty() -> item { EmptyState(search, app, granted) }
             else -> {
                 list.groupBy { dayLabel(it.latest.time) }.forEach { (day, inDay) ->
-                    stickyHeader(key = "day-$day-${inDay.first().latest.id}") { DayHeader(day) }
+                    stickyHeader(key = "day-$day-${inDay.first().latest.id}") { DayHeader(day, inDay.sumOf { it.entries.size }) }
                     inDay.forEachIndexed { i, g ->
                         val shape = segmentShape(i, inDay.size)
                         item(key = "g-${g.latest.id}") {
-                            SwipeCard(shape, onDelete = { delete(g) }) {
-                                GroupCard(
-                                    g, shape,
-                                    onOpen = { openThread(g.pkg, g.title) },
-                                    onDelete = { delete(g) },
-                                    onStopSaving = { stopSaving(g.pkg) },
-                                )
+                            Box(Modifier.animateItem()) {
+                                SwipeCard(shape, onDelete = { delete(g) }) {
+                                    GroupCard(
+                                        g, shape,
+                                        onOpen = { openThread(g.pkg, g.title) },
+                                        onDelete = { delete(g) },
+                                        onStopSaving = { stopSaving(g.pkg) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -320,35 +352,113 @@ internal fun HistoryFeed(
     }
 }
 
+/** The big colourful card at the top: today's count in huge type over a slowly turning burst. */
 @Composable
-private fun AppChips(apps: List<AppCount>, selected: String?, onSelect: (String?) -> Unit) {
-    val context = LocalContext.current
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
-        item {
-            FilterChip(
-                selected == null, { onSelect(null) }, label = { Text("All") }, shape = RoundedCornerShape(12.dp),
+private fun Hero(today: Int, total: Int, apps: Int) {
+    val spin = rememberInfiniteTransition(label = "hero")
+    val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(40_000, easing = LinearEasing)), label = "angle")
+    val shown by animateIntAsState(today, tween(900, easing = FastOutSlowInEasing), label = "count")
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(40.dp), modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.heightIn(min = 216.dp)) {
+            Box(
+                Modifier.size(230.dp).align(Alignment.CenterEnd).offset(x = 70.dp)
+                    .graphicsLayer { rotationZ = angle }
+                    .clip(MaterialShapes.SoftBurst.toShape())
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
             )
+            Box(
+                Modifier.size(110.dp).align(Alignment.TopEnd).offset(x = (-24).dp, y = 22.dp)
+                    .graphicsLayer { rotationZ = -angle * 1.5f }
+                    .clip(MaterialShapes.Cookie9Sided.toShape())
+                    .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.NotificationsActive, null, tint = MaterialTheme.colorScheme.onTertiary,
+                    modifier = Modifier.size(40.dp).graphicsLayer { rotationZ = angle * 1.5f },
+                )
+            }
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 22.dp)) {
+                Text("Today", style = MaterialTheme.typography.titleLargeEmphasized, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(
+                    "$shown", color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    style = MaterialTheme.typography.displayLargeEmphasized.copy(fontSize = 88.sp, lineHeight = 96.sp),
+                )
+                Text(
+                    "$total saved · $apps ${if (apps == 1) "app" else "apps"}",
+                    style = MaterialTheme.typography.bodyLargeEmphasized, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                )
+            }
+        }
+    }
+}
+
+/** Apps as shape bubbles; the chosen one morphs into a cookie and fills with colour. */
+@Composable
+private fun AppBubbles(apps: List<AppCount>, selected: String?, onSelect: (String?) -> Unit) {
+    val context = LocalContext.current
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
+        item(key = "all") {
+            Bubble(selected == null, "All", null, { onSelect(null) }) {
+                Icon(Icons.Rounded.Apps, null, Modifier.size(28.dp))
+            }
         }
         items(apps, key = { it.pkg }) { a ->
-            FilterChip(
-                selected == a.pkg, { onSelect(if (selected == a.pkg) null else a.pkg) },
-                label = { Text(appLabel(context, a.pkg), maxLines = 1) },
-                leadingIcon = { AppIcon(a.pkg, 18) },
-                trailingIcon = {
-                    Text("${a.count}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                },
-                shape = RoundedCornerShape(12.dp),
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer),
-            )
+            Bubble(selected == a.pkg, appLabel(context, a.pkg), a.count, { onSelect(if (selected == a.pkg) null else a.pkg) }) {
+                AppIcon(a.pkg, 36)
+            }
         }
     }
 }
 
 @Composable
-private fun DayHeader(day: String) {
+private fun Bubble(selected: Boolean, label: String, count: Int?, onClick: () -> Unit, content: @Composable () -> Unit) {
+    val shape = rememberMorphShape(MaterialShapes.Circle, MaterialShapes.Cookie9Sided, selected)
+    val bg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest, label = "bubble",
+    )
+    val source = remember { MutableInteractionSource() }
+    Column(
+        Modifier.width(68.dp).pressScale(source).clickable(source, indication = null, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box {
+            Box(
+                Modifier.size(60.dp).clip(shape).background(bg),
+                contentAlignment = Alignment.Center,
+            ) {
+                CompositionLocalProvider(LocalContentColor provides if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) {
+                    content()
+                }
+            }
+            if (count != null) Surface(
+                color = MaterialTheme.colorScheme.tertiary, contentColor = MaterialTheme.colorScheme.onTertiary,
+                shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp),
+            ) {
+                Text(
+                    if (count > 99) "99+" else "$count", style = MaterialTheme.typography.labelSmallEmphasized,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            label, style = if (selected) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun DayHeader(day: String, count: Int) {
     // Solid background so cards scrolling under the sticky header don't show through.
-    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(start = 8.dp, top = 16.dp, bottom = 8.dp)) {
-        Text(day, style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary)
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(start = 8.dp, end = 8.dp, top = 20.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(day, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmallEmphasized)
+        Text("$count", style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -382,19 +492,25 @@ private fun GroupCard(g: EntryGroup, shape: Shape, onOpen: () -> Unit, onDelete:
     // Show the newest few lines, in the order they arrived.
     val shown = g.entries.take(3).reversed()
     val more = g.entries.size - shown.size
-    Box {
+    val source = remember { MutableInteractionSource() }
+    val tone = appTone(g.pkg)
+    Box(Modifier.pressScale(source)) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = shape, modifier = Modifier.fillMaxWidth()) {
             Row(
-                Modifier.combinedClickable(onClick = onOpen, onLongClick = { menu = true }).padding(horizontal = 16.dp, vertical = 14.dp),
+                Modifier.combinedClickable(interactionSource = source, indication = LocalIndication.current, onClick = onOpen, onLongClick = { menu = true })
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                AppIcon(g.pkg, 40)
+                Box(
+                    Modifier.size(52.dp).clip(appShape(g.pkg).toShape()).background(tone.container()),
+                    contentAlignment = Alignment.Center,
+                ) { AppIcon(g.pkg, 30) }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f).animateContentSize()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             appLabel(context, g.pkg), Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLargeEmphasized, color = tone.strong(),
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         Text(timeLabel(context, g.latest.time), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -413,11 +529,11 @@ private fun GroupCard(g: EntryGroup, shape: Shape, onOpen: () -> Unit, onDelete:
                         )
                     }
                     if (more > 0) Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(50),
+                        color = tone.container(), contentColor = tone.onContainer(), shape = RoundedCornerShape(50),
                         modifier = Modifier.padding(top = 8.dp),
                     ) {
                         Text(
-                            "+$more more", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            "+$more more", style = MaterialTheme.typography.labelMediumEmphasized,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                         )
                     }
@@ -454,7 +570,7 @@ private fun EmptyState(search: String, app: String?, granted: Boolean) {
         Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ShapeIcon(MaterialShapes.Cookie12Sided, Icons.Rounded.NotificationsActive, 112.dp)
+        MorphingBlob(Icons.Rounded.NotificationsActive, 132.dp)
         Spacer(Modifier.height(8.dp))
         Text(
             when {
@@ -529,10 +645,13 @@ internal fun ThreadScreen(pkg: String, title: String, onBack: () -> Unit) {
     ) {
         item {
             Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(88.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) { AppIcon(pkg, 52) }
+                val spin = rememberInfiniteTransition(label = "thread")
+                val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(30_000, easing = LinearEasing)), label = "angle")
+                val tone = appTone(pkg)
+                Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = angle }.clip(appShape(pkg).toShape()).background(tone.container()))
+                    AppIcon(pkg, 64)
+                }
                 Spacer(Modifier.height(10.dp))
                 Text(
                     "${entries?.size ?: 0} saved from ${appLabel(context, pkg)}",
@@ -598,7 +717,7 @@ private fun Bubble(e: Entry, db: HistoryDb, first: Boolean, last: Boolean) {
     val small = 6.dp
     Box {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             shape = RoundedCornerShape(
                 topStart = if (first) big else small, bottomStart = if (last) big else small,
                 topEnd = big, bottomEnd = big,
@@ -641,9 +760,9 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
     Page("Settings", onBack, subtitle = "Notification history") {
         item {
             Group {
-                SwitchRow("Save notifications", if (s.historySaving) "New notifications are saved as they arrive" else "Paused: nothing new is saved", s.historySaving, onChange = Prefs::setHistorySaving)
+                SwitchRow("Save notifications", icon = RowIcon(MaterialShapes.Cookie9Sided, Icons.Rounded.NotificationsActive, Tone.PRIMARY), subtitle = if (s.historySaving) "New notifications are saved as they arrive" else "Paused: nothing new is saved", checked = s.historySaving, onChange = Prefs::setHistorySaving)
                 LinkRow(
-                    "Notification access",
+                    "Notification access", icon = RowIcon(MaterialShapes.Gem, Icons.Rounded.Key, Tone.TERTIARY), subtitle =
                     if (granted) "Allowed" else "Not allowed. Recall can't see notifications yet",
                 ) { openListenerSettings(context) }
             }
@@ -655,10 +774,12 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
                 ChoiceRow(
                     "Save from",
                     listOf(HistoryMode.ALL_EXCEPT to "All apps", HistoryMode.ONLY to "Chosen apps"),
-                    s.historyMode, Prefs::setHistoryMode,
+                    s.historyMode, RowIcon(MaterialShapes.Clover4Leaf, Icons.Rounded.Apps, Tone.SECONDARY), Prefs::setHistoryMode,
                 )
                 LinkRow(
                     if (s.historyMode == HistoryMode.ALL_EXCEPT) "Excluded apps" else "Chosen apps",
+                    icon = RowIcon(MaterialShapes.Sunny, if (s.historyMode == HistoryMode.ALL_EXCEPT) Icons.Rounded.Block else Icons.Rounded.Check, Tone.PRIMARY),
+                    subtitle =
                     when {
                         s.historyMode == HistoryMode.ALL_EXCEPT && s.historyExcluded.isEmpty() -> "None. Every app is saved"
                         s.historyMode == HistoryMode.ALL_EXCEPT -> "${s.historyExcluded.size} not saved"
@@ -668,8 +789,8 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
                     onClick = chooseApps,
                 )
                 SwitchRow(
-                    "Skip silent notifications", "Low-priority ones that arrive without sound, like promotions and updates",
-                    s.historySkipSilent, onChange = Prefs::setHistorySkipSilent,
+                    "Skip silent notifications", icon = RowIcon(MaterialShapes.Pill, Icons.Rounded.NotificationsOff, Tone.TERTIARY), subtitle = "Low-priority ones that arrive without sound, like promotions and updates",
+                    checked = s.historySkipSilent, onChange = Prefs::setHistorySkipSilent,
                 )
             }
         }
@@ -677,7 +798,7 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
         item { Section("Storage") }
         item {
             Group {
-                ChoiceRow("Keep for", listOf(7 to "7 days", 30 to "30 days", 90 to "90 days", 365 to "1 year"), s.historyDays) {
+                ChoiceRow("Keep for", listOf(7 to "7 days", 30 to "30 days", 90 to "90 days", 365 to "1 year"), s.historyDays, RowIcon(MaterialShapes.Cookie6Sided, Icons.Rounded.Schedule, Tone.SECONDARY)) {
                     Prefs.setHistoryDays(it)
                     Thread { db.prune(it) }.start()
                 }

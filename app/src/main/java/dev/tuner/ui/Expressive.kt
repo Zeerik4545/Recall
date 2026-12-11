@@ -3,6 +3,29 @@
 package dev.tuner.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.Matrix
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.graphics.shapes.Morph
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +71,7 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
+import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,6 +119,8 @@ internal fun Page(
     subtitle: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
+    /** Floats over the bottom of the list (the floating toolbar); the list gets room to scroll past it. */
+    bottomOverlay: (@Composable BoxScope.() -> Unit)? = null,
     floatingActionButton: @Composable () -> Unit = {},
     snackbar: SnackbarHostState? = null,
     state: LazyListState = rememberLazyListState(),
@@ -102,11 +128,12 @@ internal fun Page(
     content: LazyListScope.() -> Unit,
 ) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = LocalTextStyle.current.copy(fontFamily = MaterialTheme.typography.displaySmallEmphasized.fontFamily, fontWeight = FontWeight(750))) },
                 subtitle = if (subtitle != null) { { Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) } } else null,
                 navigationIcon = {
                     if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
@@ -126,34 +153,63 @@ internal fun Page(
         LazyColumn(
             Modifier.fillMaxSize(),
             state = state,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 32.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp,
+                bottom = pad.calculateBottomPadding() + if (bottomOverlay != null) 120.dp else 32.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(spacing),
             content = content,
         )
     }
+    bottomOverlay?.let {
+        Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp)) { it() }
+    }
+    }
+}
+
+/**
+ * The Expressive floating toolbar: tabs on a pill that floats over the content, with a vibrant
+ * FAB for the main action (search).
+ */
+@Composable
+internal fun RecallToolbar(current: String, onSelect: (String) -> Unit, onSearch: () -> Unit) {
+    HorizontalFloatingToolbar(
+        expanded = true,
+        floatingActionButton = {
+            FloatingToolbarDefaults.VibrantFloatingActionButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "Search") }
+        },
+        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+    ) {
+        ToolbarTab(current == "history", Icons.Rounded.History, Icons.Outlined.HistoryOutlined, "History") { onSelect("history") }
+        ToolbarTab(current == "extras", Icons.Rounded.Tune, Icons.Outlined.TuneOutlined, "Extras") { onSelect("extras") }
+    }
 }
 
 @Composable
-internal fun RecallNavBar(current: String, onSelect: (String) -> Unit) {
-    ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        ShortNavigationBarItem(
-            selected = current == "history", onClick = { onSelect("history") },
-            icon = { Icon(if (current == "history") Icons.Rounded.History else Icons.Outlined.HistoryOutlined, null) },
-            label = { Text("History") },
-        )
-        ShortNavigationBarItem(
-            selected = current == "extras", onClick = { onSelect("extras") },
-            icon = { Icon(if (current == "extras") Icons.Rounded.Tune else Icons.Outlined.TuneOutlined, null) },
-            label = { Text("Extras") },
-        )
+private fun ToolbarTab(selected: Boolean, on: ImageVector, off: ImageVector, label: String, onClick: () -> Unit) {
+    val width by animateDpAsState(if (selected) 112.dp else 48.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "tab")
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Color.Transparent,
+        contentColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+        modifier = Modifier.height(48.dp).width(width),
+    ) {
+        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (selected) on else off, label)
+            if (selected) {
+                Spacer(Modifier.width(8.dp))
+                Text(label, style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
+            }
+        }
     }
 }
 
 @Composable
 internal fun Section(title: String) {
     Text(
-        title, style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 8.dp, top = 12.dp),
+        title, style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 2.dp),
     )
 }
 
@@ -218,11 +274,15 @@ internal fun RecallSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled
 }
 
 @Composable
-internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(
+    title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true,
+    icon: RowIcon? = null, onChange: (Boolean) -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = 20.dp, vertical = 16.dp),
+        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = if (icon != null) 16.dp else 20.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        icon?.Draw()
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -233,11 +293,12 @@ internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabl
 }
 
 @Composable
-internal fun LinkRow(title: String, subtitle: String?, onClick: () -> Unit) {
+internal fun LinkRow(title: String, subtitle: String?, icon: RowIcon? = null, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 16.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = if (icon != null) 16.dp else 20.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        icon?.Draw()
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -248,9 +309,12 @@ internal fun LinkRow(title: String, subtitle: String?, onClick: () -> Unit) {
 
 /** A connected button group: one choice from a few, with the expressive press-and-morph buttons. */
 @Composable
-internal fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, icon: RowIcon? = null, onSelect: (T) -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            icon?.Draw()
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = if (icon == null) 4.dp else 0.dp))
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
             options.forEachIndexed { i, (value, label) ->
                 val on = value == selected
@@ -277,5 +341,106 @@ internal fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, select
                 }
             }
         }
+    }
+}
+
+
+// ---------- Colour and shape helpers ----------
+
+/** Which tonal colour family a shape icon uses. */
+internal enum class Tone { PRIMARY, SECONDARY, TERTIARY }
+
+@Composable
+internal fun Tone.container() = when (this) {
+    Tone.PRIMARY -> MaterialTheme.colorScheme.primaryContainer
+    Tone.SECONDARY -> MaterialTheme.colorScheme.secondaryContainer
+    Tone.TERTIARY -> MaterialTheme.colorScheme.tertiaryContainer
+}
+
+@Composable
+internal fun Tone.onContainer() = when (this) {
+    Tone.PRIMARY -> MaterialTheme.colorScheme.onPrimaryContainer
+    Tone.SECONDARY -> MaterialTheme.colorScheme.onSecondaryContainer
+    Tone.TERTIARY -> MaterialTheme.colorScheme.onTertiaryContainer
+}
+
+@Composable
+internal fun Tone.strong() = when (this) {
+    Tone.PRIMARY -> MaterialTheme.colorScheme.primary
+    Tone.SECONDARY -> MaterialTheme.colorScheme.secondary
+    Tone.TERTIARY -> MaterialTheme.colorScheme.tertiary
+}
+
+/** A small coloured shape icon at the start of a settings row. */
+internal class RowIcon(val shape: RoundedPolygon, val icon: ImageVector, val tone: Tone) {
+    @Composable
+    fun Draw() {
+        ShapeIcon(shape, icon, 40.dp, tone.container(), tone.onContainer())
+        Spacer(Modifier.width(16.dp))
+    }
+}
+
+/** A shape that morphs between two Material shapes as [progress] goes from 0 to 1. */
+internal class MorphShape(private val morph: Morph, private val progress: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val path = morph.toPath(progress, Path())
+        path.transform(Matrix().apply { scale(size.width, size.height) })
+        return Outline.Generic(path)
+    }
+}
+
+/** Morphs from [from] to [to] with a springy expressive animation whenever [selected] flips. */
+@Composable
+internal fun rememberMorphShape(from: RoundedPolygon, to: RoundedPolygon, selected: Boolean): Shape {
+    val morph = remember(from, to) { Morph(from, to) }
+    val p by animateFloatAsState(if (selected) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "morph")
+    return MorphShape(morph, p)
+}
+
+/** Every app gets its own shape and colour family, so the feed is easy to scan. */
+internal val AppShapes = listOf(
+    MaterialShapes.Cookie9Sided, MaterialShapes.Clover4Leaf, MaterialShapes.Sunny, MaterialShapes.Gem,
+    MaterialShapes.Cookie6Sided, MaterialShapes.SoftBurst, MaterialShapes.Pentagon, MaterialShapes.Clover8Leaf,
+    MaterialShapes.Cookie4Sided, MaterialShapes.Puffy,
+)
+
+internal fun appShape(pkg: String) = AppShapes[Math.floorMod(pkg.hashCode(), AppShapes.size)]
+internal fun appTone(pkg: String) = Tone.entries[Math.floorMod(pkg.hashCode() / 7, Tone.entries.size)]
+
+/** Squishes slightly while pressed, then springs back. */
+@Composable
+internal fun Modifier.pressScale(source: MutableInteractionSource): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.95f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "press")
+    return this.graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+/** A blob that keeps morphing through Material's shapes, for empty states. */
+@Composable
+internal fun MorphingBlob(icon: ImageVector, size: Dp) {
+    val shapes = remember {
+        listOf(MaterialShapes.Cookie9Sided, MaterialShapes.Clover4Leaf, MaterialShapes.Sunny, MaterialShapes.SoftBurst, MaterialShapes.Puffy)
+    }
+    val morphs = remember { shapes.indices.map { Morph(shapes[it], shapes[(it + 1) % shapes.size]) } }
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "blob")
+    val phase by t.animateFloat(
+        0f, shapes.size.toFloat(),
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(shapes.size * 1600, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "phase",
+    )
+    val angle by t.animateFloat(
+        0f, 360f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(12_000, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "angle",
+    )
+    val i = phase.toInt().coerceIn(0, morphs.lastIndex)
+    // Hold each shape, then snap through the morph with an ease so it feels springy rather than linear.
+    val f = (phase - i)
+    val p = androidx.compose.animation.core.FastOutSlowInEasing.transform(((f - 0.55f) / 0.45f).coerceIn(0f, 1f))
+    Box(
+        Modifier.size(size).graphicsLayer { rotationZ = angle }.clip(MorphShape(morphs[i], p)).background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(size * 0.4f).graphicsLayer { rotationZ = -angle })
     }
 }
