@@ -47,6 +47,10 @@ Requires Android 12 or newer. Tested on a OnePlus 12 (ColorOS, Android 17).
 
 The build needs JDK 17 or newer and Android SDK Platform 37.2.
 
+## Licence
+
+Recall is released under the [MIT License](LICENSE).
+
 ## Credits
 
 Uses [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), licensed under the SIL Open Font License 1.1 (see `app/src/main/assets/licenses`).
