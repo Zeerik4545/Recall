@@ -1,6 +1,22 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.tuner.ui
 
 import android.app.NotificationManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.Shape
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -167,7 +183,7 @@ private fun AppIcon(pkg: String, size: Int) {
 internal fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String) {
     TextField(
         value, onChange, Modifier.fillMaxWidth(),
-        placeholder = { Text(placeholder) }, singleLine = true, shape = RoundedCornerShape(28.dp),
+        placeholder = { Text(placeholder) }, singleLine = true, shape = CircleShape,
         leadingIcon = { Icon(Icons.Rounded.Search, null) },
         trailingIcon = { if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Rounded.Close, "Clear") } },
         colors = TextFieldDefaults.colors(
@@ -248,65 +264,58 @@ internal fun HistoryFeed(
         }
     }
 
+    val total = apps.sumOf { it.count }
+    val listState = rememberLazyListState()
+    val showTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 8 } }
+
     Page(
-        "History", onBack = null, bottomBar = bottomBar, snackbar = snack,
+        "Recall", onBack = null,
+        subtitle = when {
+            !granted -> "Not saving yet"
+            !s.historySaving -> "Paused · $total saved"
+            else -> "$today today · $total saved"
+        },
+        bottomBar = bottomBar, snackbar = snack, state = listState, spacing = SegmentGap,
         actions = { IconButton(onClick = openSettings) { Icon(Icons.Rounded.Settings, "History settings") } },
+        floatingActionButton = {
+            AnimatedVisibility(showTop, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                SmallFloatingActionButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+                    Icon(Icons.Rounded.ArrowUpward, "Back to top")
+                }
+            }
+        },
     ) {
         when {
             !granted -> item { AccessCard() }
             !s.historySaving -> item { PausedCard() }
-            else -> item { Stats(today, apps.sumOf { it.count }, apps.size, s) }
         }
-        item { SearchField(search, { search = it }, "Search notifications") }
-        if (apps.size > 1) item { AppChips(apps, app) { app = it } }
+        item { Box(Modifier.padding(top = 4.dp, bottom = 8.dp)) { SearchField(search, { search = it }, "Search notifications") } }
+        if (apps.size > 1) item { Box(Modifier.padding(bottom = 4.dp)) { AppChips(apps, app) { app = it } } }
 
         val list = groups
         when {
-            list == null -> {}
+            list == null -> item {
+                Box(Modifier.fillMaxWidth().padding(top = 64.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
+            }
             list.isEmpty() -> item { EmptyState(search, app, granted) }
             else -> {
-                var lastDay = ""
-                list.forEach { g ->
-                    val day = dayLabel(g.latest.time)
-                    if (day != lastDay) {
-                        lastDay = day
-                        stickyHeader(key = "day-$day-${g.latest.id}") { DayHeader(day) }
-                    }
-                    item(key = "g-${g.latest.id}") {
-                        SwipeCard(onDelete = { delete(g) }) {
-                            GroupCard(
-                                g,
-                                onOpen = { openThread(g.pkg, g.title) },
-                                onDelete = { delete(g) },
-                                onStopSaving = { stopSaving(g.pkg) },
-                            )
+                list.groupBy { dayLabel(it.latest.time) }.forEach { (day, inDay) ->
+                    stickyHeader(key = "day-$day-${inDay.first().latest.id}") { DayHeader(day) }
+                    inDay.forEachIndexed { i, g ->
+                        val shape = segmentShape(i, inDay.size)
+                        item(key = "g-${g.latest.id}") {
+                            SwipeCard(shape, onDelete = { delete(g) }) {
+                                GroupCard(
+                                    g, shape,
+                                    onOpen = { openThread(g.pkg, g.title) },
+                                    onDelete = { delete(g) },
+                                    onStopSaving = { stopSaving(g.pkg) },
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun Stats(today: Int, total: Int, apps: Int, s: dev.tuner.Settings) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatTile("Today", "$today", Modifier.weight(1f))
-        StatTile("Saved", "$total", Modifier.weight(1f))
-        StatTile(
-            if (s.historyMode == HistoryMode.ONLY) "Apps chosen" else "Apps",
-            if (s.historyMode == HistoryMode.ONLY) "${s.historyIncluded.size}" else "$apps",
-            Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun StatTile(label: String, value: String, modifier: Modifier) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(20.dp), modifier = modifier) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -338,13 +347,13 @@ private fun AppChips(apps: List<AppCount>, selected: String?, onSelect: (String?
 @Composable
 private fun DayHeader(day: String) {
     // Solid background so cards scrolling under the sticky header don't show through.
-    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(start = 6.dp, top = 10.dp, bottom = 4.dp)) {
-        Text(day, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(start = 8.dp, top = 16.dp, bottom = 8.dp)) {
+        Text(day, style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary)
     }
 }
 
 @Composable
-private fun SwipeCard(onDelete: () -> Unit, content: @Composable () -> Unit) {
+private fun SwipeCard(shape: Shape, onDelete: () -> Unit, content: @Composable () -> Unit) {
     val state = rememberSwipeToDismissBoxState()
     LaunchedEffect(state.currentValue) {
         if (state.currentValue != SwipeToDismissBoxValue.Settled) {
@@ -357,7 +366,7 @@ private fun SwipeCard(onDelete: () -> Unit, content: @Composable () -> Unit) {
         backgroundContent = {
             val end = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
             Box(
-                Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.errorContainer)
+                Modifier.fillMaxSize().clip(shape).background(MaterialTheme.colorScheme.errorContainer)
                     .padding(horizontal = 24.dp),
                 contentAlignment = if (end) Alignment.CenterEnd else Alignment.CenterStart,
             ) { Icon(Icons.Rounded.DeleteOutline, "Delete", tint = MaterialTheme.colorScheme.onErrorContainer) }
@@ -367,16 +376,16 @@ private fun SwipeCard(onDelete: () -> Unit, content: @Composable () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GroupCard(g: EntryGroup, onOpen: () -> Unit, onDelete: () -> Unit, onStopSaving: () -> Unit) {
+private fun GroupCard(g: EntryGroup, shape: Shape, onOpen: () -> Unit, onDelete: () -> Unit, onStopSaving: () -> Unit) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     // Show the newest few lines, in the order they arrived.
     val shown = g.entries.take(3).reversed()
     val more = g.entries.size - shown.size
     Box {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = shape, modifier = Modifier.fillMaxWidth()) {
             Row(
-                Modifier.combinedClickable(onClick = onOpen, onLongClick = { menu = true }).padding(16.dp),
+                Modifier.combinedClickable(onClick = onOpen, onLongClick = { menu = true }).padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 AppIcon(g.pkg, 40)
@@ -392,7 +401,7 @@ private fun GroupCard(g: EntryGroup, onOpen: () -> Unit, onDelete: () -> Unit, o
                     }
                     if (g.title.isNotBlank()) {
                         Text(
-                            g.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                            g.title, style = MaterialTheme.typography.titleMediumEmphasized,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -403,10 +412,15 @@ private fun GroupCard(g: EntryGroup, onOpen: () -> Unit, onDelete: () -> Unit, o
                             modifier = Modifier.padding(top = 2.dp),
                         )
                     }
-                    if (more > 0) Text(
-                        "+$more more", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
+                    if (more > 0) Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(50),
+                        modifier = Modifier.padding(top = 8.dp),
+                    ) {
+                        Text(
+                            "+$more more", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
         }
@@ -440,7 +454,8 @@ private fun EmptyState(search: String, app: String?, granted: Boolean) {
         Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(Icons.Rounded.NotificationsActive, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        ShapeIcon(MaterialShapes.Cookie12Sided, Icons.Rounded.NotificationsActive, 112.dp)
+        Spacer(Modifier.height(8.dp))
         Text(
             when {
                 search.isNotBlank() -> "Nothing matches “$search”"
@@ -448,7 +463,7 @@ private fun EmptyState(search: String, app: String?, granted: Boolean) {
                 granted -> "No notifications yet"
                 else -> "Nothing saved yet"
             },
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleLargeEmphasized,
         )
         Text(
             if (granted) "New notifications show up here as they arrive." else "Allow notification access above to start.",
@@ -460,27 +475,30 @@ private fun EmptyState(search: String, app: String?, granted: Boolean) {
 @Composable
 private fun AccessCard() {
     val context = LocalContext.current
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.NotificationsActive, null)
-                Spacer(Modifier.width(12.dp))
-                Text("Allow notification access", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            }
-            Text("Tuner needs to see notifications to save them. They never leave your phone.", style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = { openListenerSettings(context) }) { Text("Open settings") }
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(OuterRadius),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+    ) {
+        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ShapeIcon(MaterialShapes.Cookie9Sided, Icons.Rounded.NotificationsActive, 52.dp, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+            Text("Allow notification access", style = MaterialTheme.typography.headlineSmallEmphasized)
+            Text("Recall needs to see notifications to save them. They never leave your phone.", style = MaterialTheme.typography.bodyLarge)
+            Button(onClick = { openListenerSettings(context) }, shapes = ButtonDefaults.shapes()) { Text("Open settings") }
         }
     }
 }
 
 @Composable
 private fun PausedCard() {
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.NotificationsPaused, null)
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(OuterRadius),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+    ) {
+        Row(Modifier.padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ShapeIcon(MaterialShapes.Pill, Icons.Rounded.NotificationsPaused, 40.dp, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary)
             Spacer(Modifier.width(14.dp))
-            Text("Saving is paused", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = { Prefs.setHistorySaving(true) }) { Text("Resume") }
+            Text("Saving is paused", Modifier.weight(1f), style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.onTertiaryContainer)
+            Button(onClick = { Prefs.setHistorySaving(true) }, shapes = ButtonDefaults.shapes()) { Text("Resume") }
         }
     }
 }
@@ -502,37 +520,47 @@ internal fun ThreadScreen(pkg: String, title: String, onBack: () -> Unit) {
     }
 
     Page(
-        title.ifBlank { appLabel(context, pkg) }, onBack, state = listState,
+        title.ifBlank { appLabel(context, pkg) }, onBack, state = listState, spacing = 0.dp,
+        subtitle = appLabel(context, pkg),
         actions = {
             IconButton(onClick = { openApp(context, pkg) }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open app") }
             IconButton(onClick = { confirm = true }) { Icon(Icons.Rounded.DeleteOutline, "Delete all") }
         },
     ) {
         item {
-            Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                AppIcon(pkg, 28)
-                Spacer(Modifier.width(10.dp))
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(88.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) { AppIcon(pkg, 52) }
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    "${appLabel(context, pkg)} · ${entries?.size ?: 0} saved",
+                    "${entries?.size ?: 0} saved from ${appLabel(context, pkg)}",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         val list = entries.orEmpty()
-        var lastDay = ""
-        list.forEach { e ->
+        list.forEachIndexed { i, e ->
+            val prev = list.getOrNull(i - 1)
+            val next = list.getOrNull(i + 1)
             val day = dayLabel(e.time)
-            if (day != lastDay) {
-                lastDay = day
+            val newDay = prev == null || dayLabel(prev.time) != day
+            // Messages within a few minutes of each other join into one run of bubbles.
+            val first = newDay || e.time - prev!!.time > 5 * 60_000L || sender(prev) != sender(e)
+            val last = next == null || dayLabel(next.time) != day || next.time - e.time > 5 * 60_000L || sender(next) != sender(e)
+            if (newDay) {
                 item(key = "d-${e.id}") {
-                    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(50)) {
-                            Text(day, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+                    Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
+                        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = CircleShape) {
+                            Text(day, Modifier.padding(horizontal = 14.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLargeEmphasized)
                         }
                     }
                 }
             }
-            item(key = e.id) { Bubble(e, db) }
+            item(key = e.id) {
+                Box(Modifier.padding(top = if (first) 10.dp else 2.dp)) { Bubble(e, db, first, last) }
+            }
         }
     }
 
@@ -540,7 +568,7 @@ internal fun ThreadScreen(pkg: String, title: String, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Delete this conversation?") },
-            text = { Text("Removes all ${entries?.size ?: 0} saved notifications here from Tuner. The app itself isn't affected.") },
+            text = { Text("Removes all ${entries?.size ?: 0} saved notifications here from Recall. The app itself isn't affected.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
@@ -553,33 +581,42 @@ internal fun ThreadScreen(pkg: String, title: String, onBack: () -> Unit) {
     }
 }
 
+/** Group chats are saved as "Sender: message". */
+private fun sender(e: Entry): String? {
+    val colon = e.text.indexOf(": ")
+    return if (colon in 1..40) e.text.substring(0, colon) else null
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(e: Entry, db: HistoryDb) {
+private fun Bubble(e: Entry, db: HistoryDb, first: Boolean, last: Boolean) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
-    // Group chats save "Sender: message"; show the sender as a small heading.
-    val colon = e.text.indexOf(": ")
-    val sender = if (colon in 1..40) e.text.substring(0, colon) else null
-    val body = if (sender != null) e.text.substring(colon + 2) else e.text
+    val who = sender(e)
+    val body = if (who != null) e.text.substring(who.length + 2) else e.text
+    val big = 22.dp
+    val small = 6.dp
     Box {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp),
+            shape = RoundedCornerShape(
+                topStart = if (first) big else small, bottomStart = if (last) big else small,
+                topEnd = big, bottomEnd = big,
+            ),
             modifier = Modifier.widthIn(max = 320.dp),
         ) {
             Column(
-                Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 14.dp, vertical = 10.dp),
+                Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                if (sender != null) Text(sender, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                if (who != null && first) Text(who, style = MaterialTheme.typography.labelLargeEmphasized, color = MaterialTheme.colorScheme.primary)
                 Text(body.ifBlank { e.title }, style = MaterialTheme.typography.bodyLarge)
-                Text(
+                if (last) Text(
                     timeLabel(context, e.time), Modifier.align(Alignment.End).padding(top = 2.dp),
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp,
                 )
             }
         }
-        DropdownMenu(menu, { menu = false }) {
+        DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(16.dp)) {
             DropdownMenuItem({ Text("Copy") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = { menu = false; copy(context, e.text) })
             DropdownMenuItem({ Text("Delete") }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) }, onClick = {
                 menu = false
@@ -601,13 +638,13 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
     val total by produceState(0, changes) { value = withContext(Dispatchers.IO) { db.count() } }
     var confirmClear by remember { mutableStateOf(false) }
 
-    Page("History settings", onBack) {
+    Page("Settings", onBack, subtitle = "Notification history") {
         item {
             Group {
                 SwitchRow("Save notifications", if (s.historySaving) "New notifications are saved as they arrive" else "Paused: nothing new is saved", s.historySaving, onChange = Prefs::setHistorySaving)
                 LinkRow(
                     "Notification access",
-                    if (granted) "Allowed" else "Not allowed. Tuner can't see notifications yet",
+                    if (granted) "Allowed" else "Not allowed. Recall can't see notifications yet",
                 ) { openListenerSettings(context) }
             }
         }
@@ -645,7 +682,7 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
                     Thread { db.prune(it) }.start()
                 }
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("$total saved", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Text("$total saved", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = { confirmClear = true }, enabled = total > 0) {
                         Text("Clear all", color = if (total > 0) MaterialTheme.colorScheme.error else Color.Unspecified)
                     }
@@ -653,12 +690,15 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
             }
         }
         item {
+            Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
+                Icon(Icons.Rounded.Lock, null, Modifier.size(18.dp).padding(top = 2.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(10.dp))
             Text(
-                "Everything stays on this phone. Tuner has no internet permission, so it couldn't send your notifications anywhere even if it wanted to. " +
+                "Everything stays on this phone. Recall has no internet permission, so it couldn't send your notifications anywhere even if it wanted to. " +
                     "Music players, downloads and other ongoing notifications are never saved.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 6.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            }
         }
     }
 
@@ -670,20 +710,6 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
             confirmButton = { TextButton(onClick = { confirmClear = false; Thread { db.clear() }.start() }) { Text("Clear all") } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
         )
-    }
-}
-
-@Composable
-private fun LinkRow(title: String, subtitle: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -716,7 +742,7 @@ internal fun ChooseAppsScreen(onBack: () -> Unit) {
     }
 
     val only = s.historyMode == HistoryMode.ONLY
-    Page(if (only) "Chosen apps" else "Excluded apps", onBack) {
+    Page(if (only) "Chosen apps" else "Excluded apps", onBack, subtitle = if (only) "Only these are saved" else "Everything except these is saved", spacing = SegmentGap) {
         item {
             Text(
                 if (only) "Only the apps switched on here are saved." else "Switch an app off to stop saving its notifications.",
@@ -724,21 +750,26 @@ internal fun ChooseAppsScreen(onBack: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 6.dp),
             )
         }
-        item { SearchField(search, { search = it }, "Search apps") }
+        item { Box(Modifier.padding(vertical = 10.dp)) { SearchField(search, { search = it }, "Search apps") } }
         val list = apps
         if (list == null) {
-            item { Text("Loading apps…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(56.dp)) } }
         } else {
             val shown = list.filter { search.isBlank() || it.label.contains(search.trim(), ignoreCase = true) }
             val (busy, rest) = shown.partition { it.saved > 0 }
-            if (busy.isNotEmpty()) {
-                item { Section("In your history") }
-                item { Group { busy.sortedByDescending { it.saved }.forEach { a -> ChoiceAppRow(a, s.savesFrom(a.pkg)) { on -> toggle(a, on) { askDelete = it } } } } }
+            fun section(title: String, rows: List<AppChoice>) {
+                if (rows.isEmpty()) return
+                item(key = "h-$title") { Section(title) }
+                rows.forEachIndexed { i, a ->
+                    item(key = a.pkg) {
+                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = segmentShape(i, rows.size)) {
+                            ChoiceAppRow(a, s.savesFrom(a.pkg)) { on -> toggle(a, on) { askDelete = it } }
+                        }
+                    }
+                }
             }
-            if (rest.isNotEmpty()) {
-                item { Section("Other apps") }
-                item { Group { rest.forEach { a -> ChoiceAppRow(a, s.savesFrom(a.pkg)) { on -> toggle(a, on) { askDelete = it } } } } }
-            }
+            section("In your history", busy.sortedByDescending { it.saved })
+            section("Other apps", rest)
         }
     }
 
@@ -746,7 +777,7 @@ internal fun ChooseAppsScreen(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { askDelete = null },
             title = { Text("Delete what's saved from ${a.label}?") },
-            text = { Text("Tuner won't save new ones. You can also delete the ${a.saved} already saved.") },
+            text = { Text("Recall won't save new ones. You can also delete the ${a.saved} already saved.") },
             confirmButton = { TextButton(onClick = { askDelete = null; Thread { db.clear(a.pkg) }.start() }) { Text("Delete ${a.saved}") } },
             dismissButton = { TextButton(onClick = { askDelete = null }) { Text("Keep them") } },
         )
@@ -771,6 +802,6 @@ private fun ChoiceAppRow(a: AppChoice, saving: Boolean, onChange: (Boolean) -> U
             if (a.saved > 0) Text("${a.saved} saved", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(8.dp))
-        Switch(saving, onChange)
+        RecallSwitch(saving, onChange)
     }
 }

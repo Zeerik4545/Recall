@@ -82,7 +82,7 @@ object Tools {
         try {
             am.ringerMode = next
         } catch (e: SecurityException) {
-            toast(context, "Allow Do Not Disturb access in Tuner to use silent mode")
+            toast(context, "Allow Do Not Disturb access in Recall to use silent mode")
         }
         return am.ringerMode
     }

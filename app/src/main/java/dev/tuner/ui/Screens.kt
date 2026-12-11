@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package dev.tuner.ui
 
@@ -12,6 +12,15 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.toShape
+import androidx.graphics.shapes.RoundedPolygon
+import dev.tuner.WALLPAPER_ACCENT
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -132,7 +141,7 @@ fun TunerApp() {
     // Going back from Extras lands on History, like most apps with tabs.
     BackHandler(stack.size == 1 && route.name != "history") { tab("history") }
 
-    val nav: @Composable () -> Unit = { TunerNavBar(route.name) { tab(it) } }
+    val nav: @Composable () -> Unit = { RecallNavBar(route.name) { tab(it) } }
     when (route.name) {
         "history" -> HistoryFeed(
             bottomBar = nav,
@@ -148,108 +157,6 @@ fun TunerApp() {
         "tiles" -> TilesScreen(::back)
         "charge" -> ChargeScreen(::back)
         else -> tab("history")
-    }
-}
-
-@Composable
-private fun TunerNavBar(current: String, onSelect: (String) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        NavigationBarItem(
-            current == "history", { onSelect("history") },
-            icon = { Icon(Icons.Rounded.History, null) }, label = { Text("History") },
-        )
-        NavigationBarItem(
-            current == "extras", { onSelect("extras") },
-            icon = { Icon(Icons.Rounded.Tune, null) }, label = { Text("Extras") },
-        )
-    }
-}
-
-// ---------- Shared pieces ----------
-
-@Composable
-internal fun Page(
-    title: String,
-    onBack: (() -> Unit)?,
-    actions: @Composable RowScope.() -> Unit = {},
-    bottomBar: @Composable () -> Unit = {},
-    snackbar: SnackbarHostState? = null,
-    state: LazyListState = rememberLazyListState(),
-    content: LazyListScope.() -> Unit,
-) {
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        topBar = {
-            LargeTopAppBar(
-                title = { Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                },
-                actions = actions,
-                scrollBehavior = scroll,
-                colors = TopAppBarDefaults.largeTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
-        },
-        bottomBar = bottomBar,
-        snackbarHost = { if (snackbar != null) SnackbarHost(snackbar) },
-    ) { pad ->
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            state = state,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            content = content,
-        )
-    }
-}
-
-@Composable
-internal fun Section(title: String) {
-    Text(
-        title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 6.dp, top = 12.dp),
-    )
-}
-
-@Composable
-internal fun Group(content: @Composable () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(vertical = 6.dp)) { content() }
-    }
-}
-
-@Composable
-internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked, onChange, enabled = enabled)
-    }
-}
-
-@Composable
-internal fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            options.forEachIndexed { i, (value, label) ->
-                SegmentedButton(
-                    selected = value == selected,
-                    onClick = { onSelect(value) },
-                    shape = SegmentedButtonDefaults.itemShape(i, options.size),
-                ) { Text(label) }
-            }
-        }
     }
 }
 
@@ -272,75 +179,75 @@ private fun ExtrasScreen(bottomBar: @Composable () -> Unit, open: (String) -> Un
         onPauseOrDispose {}
     }
 
-    Page("Extras", onBack = null, bottomBar = bottomBar) {
+    Page("Extras", onBack = null, subtitle = "More for your phone", bottomBar = bottomBar) {
         if (!running) item { ServiceCard(context) }
         item {
-            ModuleCard(
-                Icons.Rounded.BatteryChargingFull, "Charging animation", "Plays when you plug in, ${settings.chargeStyle.label.lowercase()} style",
-                checked = settings.chargeEnabled, enabled = running,
-                onCheck = Prefs::setChargeEnabled, onOpen = { open("charge") },
-            )
-        }
-        item {
-            ModuleCard(
-                Icons.Rounded.TouchApp, "Edge panel", "Swipe from the edge for apps and tools",
-                checked = settings.edgeEnabled, enabled = running,
-                onCheck = Prefs::setEdgeEnabled, onOpen = { open("edge") },
-            )
-        }
-        item {
-            ModuleCard(
-                Icons.Rounded.GridView, "Quick tiles", "Caffeine, lock, screenshot and sound mode",
-                checked = null, enabled = true, onCheck = {}, onOpen = { open("tiles") },
-            )
-        }
-
-        item { Section("Style") }
-        item {
             Group {
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Accent colour", style = MaterialTheme.typography.titleMedium)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Accents.forEach { c ->
-                            val sel = c == settings.accent
-                            Box(
-                                Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(c))
-                                    .border(if (sel) 3.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                    .clickable { Prefs.setAccent(c) },
-                                contentAlignment = Alignment.Center,
-                            ) { if (sel) Icon(Icons.Rounded.Check, null, tint = Color.Black) }
-                        }
-                    }
-                }
+                ModuleRow(
+                    MaterialShapes.Cookie9Sided, Icons.Rounded.BatteryChargingFull, "Charging animation",
+                    "Plays when you plug in · ${settings.chargeStyle.label}",
+                    checked = settings.chargeEnabled, enabled = running,
+                    onCheck = Prefs::setChargeEnabled, onOpen = { open("charge") },
+                )
+                ModuleRow(
+                    MaterialShapes.Clover4Leaf, Icons.Rounded.TouchApp, "Edge panel", "Swipe from the edge for apps and tools",
+                    checked = settings.edgeEnabled, enabled = running,
+                    onCheck = Prefs::setEdgeEnabled, onOpen = { open("edge") },
+                )
+                ModuleRow(
+                    MaterialShapes.Sunny, Icons.Rounded.GridView, "Quick tiles", "Caffeine, lock, screenshot and sound mode",
+                    checked = null, enabled = true, onCheck = {}, onOpen = { open("tiles") },
+                )
             }
         }
+
+        item { Section("Colour") }
+        item { Group { AccentPicker(settings.accent) } }
 
         if (!dndGranted) {
             item { Section("Optional") }
             item {
                 Group {
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
-                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                        }.padding(horizontal = 20.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.DoNotDisturbOn, null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Allow silent mode", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "Lets the Sound mode tile switch the phone to silent. Without it, the tile switches between ring and vibrate.",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    LinkRow(
+                        "Allow silent mode",
+                        "Lets the Sound mode tile switch the phone to silent. Without it, the tile switches between ring and vibrate.",
+                    ) { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccentPicker(current: Int) {
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("Accent", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Accents.forEach { c ->
+                val sel = c == current
+                val wallpaper = c == WALLPAPER_ACCENT
+                val swatch = if (wallpaper) dynamicDarkColorScheme(LocalContext.current).primary else Color(c)
+                // The chosen swatch morphs from a circle into a cookie.
+                val size by animateDpAsState(if (sel) 46.dp else 38.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "swatch")
+                Box(
+                    Modifier
+                        .size(size)
+                        .clip(if (sel) MaterialShapes.Cookie9Sided.toShape() else CircleShape)
+                        .background(swatch)
+                        .clickable { Prefs.setAccent(c) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        sel -> Icon(Icons.Rounded.Check, null, tint = Color.Black.copy(alpha = 0.8f))
+                        wallpaper -> Icon(Icons.Rounded.Wallpaper, "Wallpaper colours", tint = Color.Black.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
                     }
                 }
             }
         }
+        Text(
+            if (current == WALLPAPER_ACCENT) "Matching your wallpaper, like Google's apps." else "A fixed colour, whatever the wallpaper.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -349,19 +256,20 @@ private fun hasDnd(context: Context) =
 
 @Composable
 private fun ServiceCard(context: Context) {
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Turn on Tuner", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(OuterRadius), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ShapeIcon(MaterialShapes.Gem, Icons.Rounded.TouchApp, 52.dp, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+            Text("Turn on Recall's helper", style = MaterialTheme.typography.headlineSmallEmphasized)
             Text(
                 "The edge panel, charging animation and some tiles draw over other apps through Android's Accessibility settings. " +
-                    "Tuner doesn't read what's on your screen or what you type.",
+                    "Recall doesn't read what's on your screen or what you type. History works without this.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                "In the list, open Tuner (it may be under “Downloaded apps” or “Installed apps”) and switch it on.",
+                "In the list, open Recall (it may be under “Downloaded apps” or “Installed apps”) and switch it on.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            Button(onClick = { openAccessibility(context) }) { Text("Open Accessibility settings") }
+            Button(onClick = { openAccessibility(context) }, shapes = ButtonDefaults.shapes()) { Text("Open Accessibility settings") }
         }
     }
 }
@@ -375,38 +283,30 @@ private fun openAccessibility(context: Context) {
 }
 
 @Composable
-private fun ModuleCard(
-    icon: ImageVector, title: String, subtitle: String,
+private fun ModuleRow(
+    shape: RoundedPolygon, icon: ImageVector, title: String, subtitle: String,
     checked: Boolean?, enabled: Boolean, onCheck: (Boolean) -> Unit, onOpen: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.fillMaxWidth(), onClick = onOpen,
-    ) {
-        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center,
-            ) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) }
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.width(8.dp))
-            if (checked != null) Switch(checked, onCheck, enabled = enabled)
-            else Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        ShapeIcon(shape, icon)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Spacer(Modifier.width(12.dp))
+        if (checked != null) RecallSwitch(checked, onCheck, enabled)
+        else Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 internal fun NeedsService() {
     val context = LocalContext.current
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Turn on Tuner in Accessibility first.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick = { openAccessibility(context) }) { Text("Open") }
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(OuterRadius), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Needs Recall's helper turned on in Accessibility.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            FilledTonalButton(onClick = { openAccessibility(context) }, shapes = ButtonDefaults.shapes()) { Text("Open") }
         }
     }
 }
@@ -422,7 +322,7 @@ private fun EdgeScreen(onBack: () -> Unit, onPick: () -> Unit) {
         if (!running) item { NeedsService() }
         item { Group { SwitchRow("Show the edge handle", "Swipe in from it, or tap it, to open the panel", s.edgeEnabled, running, Prefs::setEdgeEnabled) } }
         item {
-            FilledTonalButton(onClick = { TunerService.instance?.edge?.openPanel() }, enabled = running && s.edgeEnabled, modifier = Modifier.fillMaxWidth()) {
+            FilledTonalButton(onClick = { TunerService.instance?.edge?.openPanel() }, enabled = running && s.edgeEnabled, modifier = Modifier.fillMaxWidth().height(56.dp), shapes = ButtonDefaults.shapes()) {
                 Text("Open the panel")
             }
         }
@@ -552,32 +452,32 @@ private val tileList = listOf(
 private fun TilesScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val running = rememberServiceRunning()
-    Page("Quick tiles", onBack) {
+    val shapes = listOf(MaterialShapes.Cookie6Sided, MaterialShapes.Pill, MaterialShapes.Clover8Leaf, MaterialShapes.Sunny)
+    Page("Quick tiles", onBack, subtitle = "For your Quick Settings panel") {
         item {
             Text(
-                "Add these to your Quick Settings: tap Add, or edit the Quick Settings panel and drag them in.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 6.dp),
+                "Tap Add, or edit the Quick Settings panel and drag them in.",
+                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp),
             )
         }
-        items(tileList) { t ->
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(t.icon, null, tint = MaterialTheme.colorScheme.primary) }
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(t.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            t.desc + if (t.needsService && !running) " Needs Tuner turned on in Accessibility." else "",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        Spacer(Modifier.width(8.dp))
-                        FilledTonalButton(onClick = { requestAddTile(context, t) }) { Text("Add") }
+        item {
+            Group {
+                tileList.forEachIndexed { i, t ->
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ShapeIcon(shapes[i % shapes.size], t.icon)
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(t.title, style = MaterialTheme.typography.titleMediumEmphasized)
+                            Text(
+                                t.desc + if (t.needsService && !running) " Needs Recall's helper on in Accessibility." else "",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            Spacer(Modifier.width(8.dp))
+                            FilledTonalButton(onClick = { requestAddTile(context, t) }, shapes = ButtonDefaults.shapes()) { Text("Add") }
+                        }
                     }
                 }
             }

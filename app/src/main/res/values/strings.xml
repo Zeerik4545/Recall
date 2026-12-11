@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Tuner</string>
+    <string name="app_name">Recall</string>
     <string name="service_summary">Edge panel, charging animation and quick tiles</string>
-    <string name="service_description">Tuner uses this to draw its edge panel and charging animation over other apps, and to take screenshots, lock the screen and open notifications for you. It does not read screen content or what you type.</string>
+    <string name="service_description">Recall uses this to draw its edge panel and charging animation over other apps, and to take screenshots, lock the screen and open notifications for you. It does not read screen content or what you type.</string>
 </resources>

@@ -21,7 +21,7 @@ data class Settings(
     /** 0 = top of the screen, 1 = bottom. */
     val edgePosition: Float = 0.35f,
     val edgeApps: List<String> = emptyList(),
-    val accent: Int = Accents.first(),
+    val accent: Int = WALLPAPER_ACCENT,
     val chargeEnabled: Boolean = false,
     val chargeStyle: ChargeStyle = ChargeStyle.RING,
     val chargeDurationMs: Int = 3000,
@@ -40,16 +40,24 @@ data class Settings(
     }
 }
 
+/** Accent value meaning "take the colour from the wallpaper" (Material You). */
+const val WALLPAPER_ACCENT = 0
+
 val Accents = listOf(
+    WALLPAPER_ACCENT,
     0xFF7C5CFF.toInt(), // violet
     0xFF22C1EE.toInt(), // cyan
     0xFF3DBE7A.toInt(), // green
     0xFFF2A93B.toInt(), // amber
     0xFFFF5C7A.toInt(), // pink
-    0xFFECECEC.toInt(), // white
+    0xFF8AA4B8.toInt(), // slate
 )
 
-fun Settings.accentColor() = Color(accent)
+/** The accent as a colour; the wallpaper option resolves to the system's Material You primary. */
+@androidx.compose.runtime.Composable
+fun Settings.accentColor(): Color =
+    if (accent == WALLPAPER_ACCENT) androidx.compose.material3.dynamicDarkColorScheme(androidx.compose.ui.platform.LocalContext.current).primary
+    else Color(accent)
 
 /** Settings shared by the app screens, the accessibility service and the tiles (all one process). */
 object Prefs {
@@ -72,7 +80,7 @@ object Prefs {
         edgeSide = Side.valueOf(sp.getString("edge_side", Side.LEFT.name)!!),
         edgePosition = sp.getFloat("edge_position", 0.35f),
         edgeApps = sp.getString("edge_apps", "")!!.split(',').filter { it.isNotBlank() },
-        accent = sp.getInt("accent", Accents.first()),
+        accent = sp.getInt("accent", WALLPAPER_ACCENT),
         chargeEnabled = sp.getBoolean("charge_enabled", false),
         chargeStyle = runCatching { ChargeStyle.valueOf(sp.getString("charge_style", "RING")!!) }.getOrDefault(ChargeStyle.RING),
         chargeDurationMs = sp.getInt("charge_duration", 3000),

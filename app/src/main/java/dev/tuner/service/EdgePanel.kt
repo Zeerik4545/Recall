@@ -103,7 +103,7 @@ fun EdgePanel(m: EdgeModule) {
                 ) {
                     if (settings.edgeApps.isEmpty()) {
                         Text(
-                            "Pick apps for this panel in Tuner → Edge panel.",
+                            "Pick apps for this panel in Recall → Edge panel.",
                             color = OnPanelDim, fontSize = 13.sp, modifier = Modifier.padding(4.dp),
                         )
                     } else {

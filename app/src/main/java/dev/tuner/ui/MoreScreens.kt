@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.tuner.ui
 
 import android.app.NotificationManager
@@ -30,6 +32,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -77,8 +81,9 @@ internal fun ChargeScreen(onBack: () -> Unit) {
         item {
             FilledTonalButton(
                 onClick = { TunerService.instance?.charge?.play(force = true) },
-                enabled = running, modifier = Modifier.fillMaxWidth(),
-            ) { Text("Preview") }
+                enabled = running, modifier = Modifier.fillMaxWidth().height(56.dp),
+                shapes = ButtonDefaults.shapes(),
+            ) { Text("Preview", style = MaterialTheme.typography.titleMedium) }
         }
         item { Section("Look") }
         item {
