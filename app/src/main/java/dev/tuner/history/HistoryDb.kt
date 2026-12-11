@@ -14,7 +14,7 @@ data class AppCount(val pkg: String, val count: Int)
 
 /** Saved notifications. Everything stays in this file on the phone. */
 class HistoryDb private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "history.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "history.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -26,7 +26,18 @@ class HistoryDb private constructor(context: Context) :
         db.execSQL("CREATE INDEX entries_time ON entries (time)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        if (old < 2) {
+            // Version 1 kept WhatsApp's "(2 messages)" in chat names; tidy those up.
+            db.rawQuery("SELECT DISTINCT title FROM entries WHERE title LIKE '%message%)'", null).use { c ->
+                while (c.moveToNext()) {
+                    val t = c.getString(0)
+                    val clean = HistoryListener.cleanTitle(t)
+                    if (clean != t) db.execSQL("UPDATE OR IGNORE entries SET title = ? WHERE title = ?", arrayOf(clean, t))
+                }
+            }
+        }
+    }
 
     /** Bumped on every change so open screens know to reload. */
     private val _changes = MutableStateFlow(0L)
@@ -73,6 +84,29 @@ class HistoryDb private constructor(context: Context) :
         readableDatabase.rawQuery("SELECT pkg, COUNT(*) FROM entries GROUP BY pkg ORDER BY MAX(time) DESC", null).use { c ->
             buildList { while (c.moveToNext()) add(AppCount(c.getString(0), c.getInt(1))) }
         }
+
+    /** One conversation (or one app's notifications with the same title), oldest first. */
+    fun thread(pkg: String, title: String): List<Entry> =
+        readableDatabase.query("entries", null, "pkg = ? AND title = ?", arrayOf(pkg, title), null, null, "time ASC", "1000").use { c ->
+            buildList { while (c.moveToNext()) add(Entry(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4))) }
+        }
+
+    fun deleteThread(pkg: String, title: String) {
+        writableDatabase.delete("entries", "pkg = ? AND title = ?", arrayOf(pkg, title))
+        _changes.value++
+    }
+
+    fun deleteAll(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        writableDatabase.delete("entries", "id IN (${ids.joinToString(",")})", null)
+        _changes.value++
+    }
+
+    fun countSince(time: Long): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM entries WHERE time >= ?", arrayOf("$time")).use { it.moveToFirst(); it.getInt(0) }
+
+    fun countFor(pkg: String): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM entries WHERE pkg = ?", arrayOf(pkg)).use { it.moveToFirst(); it.getInt(0) }
 
     fun count(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM entries", null).use { it.moveToFirst(); it.getInt(0) }
 

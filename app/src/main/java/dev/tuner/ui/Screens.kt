@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +30,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +51,13 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -75,6 +85,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -88,7 +99,6 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.tuner.Accents
-import dev.tuner.KeyStream
 import dev.tuner.Prefs
 import dev.tuner.R
 import dev.tuner.Side
@@ -100,44 +110,98 @@ import dev.tuner.tiles.SoundModeTile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class Screen { HOME, VOLUME, EDGE, TILES, PICK_APPS, CHARGE, HISTORY }
+/** A place in the app. Saved as a plain string so it survives rotation and process death. */
+private data class Route(val name: String, val a: String = "", val b: String = "") {
+    fun save() = listOf(name, a, b).joinToString("\u0001")
+
+    companion object {
+        fun load(s: String) = s.split("\u0001").let { Route(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }) }
+    }
+}
 
 @Composable
 fun TunerApp() {
-    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
-    BackHandler(screen != Screen.HOME) {
-        screen = if (screen == Screen.PICK_APPS) Screen.EDGE else Screen.HOME
+    var saved by rememberSaveable { mutableStateOf(arrayListOf(Route("history").save())) }
+    val stack = saved.map(Route::load)
+    val route = stack.last()
+    fun go(r: Route) { saved = ArrayList(saved + r.save()) }
+    fun back() { if (saved.size > 1) saved = ArrayList(saved.dropLast(1)) }
+    fun tab(name: String) { saved = arrayListOf(Route(name).save()) }
+
+    BackHandler(stack.size > 1) { back() }
+    // Going back from Extras lands on History, like most apps with tabs.
+    BackHandler(stack.size == 1 && route.name != "history") { tab("history") }
+
+    val nav: @Composable () -> Unit = { TunerNavBar(route.name) { tab(it) } }
+    when (route.name) {
+        "history" -> HistoryFeed(
+            bottomBar = nav,
+            openThread = { pkg, title -> go(Route("thread", pkg, title)) },
+            openSettings = { go(Route("history_settings")) },
+        )
+        "thread" -> ThreadScreen(route.a, route.b, ::back)
+        "history_settings" -> HistorySettingsScreen(::back) { go(Route("choose_apps")) }
+        "choose_apps" -> ChooseAppsScreen(::back)
+        "extras" -> ExtrasScreen(nav) { go(Route(it)) }
+        "edge" -> EdgeScreen(onBack = ::back, onPick = { go(Route("pick_apps")) })
+        "pick_apps" -> PickAppsScreen(::back)
+        "tiles" -> TilesScreen(::back)
+        "charge" -> ChargeScreen(::back)
+        else -> tab("history")
     }
-    when (screen) {
-        Screen.HOME -> HomeScreen { screen = it }
-        Screen.VOLUME -> VolumeScreen { screen = Screen.HOME }
-        Screen.EDGE -> EdgeScreen(onBack = { screen = Screen.HOME }, onPick = { screen = Screen.PICK_APPS })
-        Screen.TILES -> TilesScreen { screen = Screen.HOME }
-        Screen.PICK_APPS -> PickAppsScreen { screen = Screen.EDGE }
-        Screen.CHARGE -> ChargeScreen { screen = Screen.HOME }
-        Screen.HISTORY -> HistoryScreen { screen = Screen.HOME }
+}
+
+@Composable
+private fun TunerNavBar(current: String, onSelect: (String) -> Unit) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        NavigationBarItem(
+            current == "history", { onSelect("history") },
+            icon = { Icon(Icons.Rounded.History, null) }, label = { Text("History") },
+        )
+        NavigationBarItem(
+            current == "extras", { onSelect("extras") },
+            icon = { Icon(Icons.Rounded.Tune, null) }, label = { Text("Extras") },
+        )
     }
 }
 
 // ---------- Shared pieces ----------
 
 @Composable
-internal fun Page(title: String, onBack: (() -> Unit)?, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+internal fun Page(
+    title: String,
+    onBack: (() -> Unit)?,
+    actions: @Composable RowScope.() -> Unit = {},
+    bottomBar: @Composable () -> Unit = {},
+    snackbar: SnackbarHostState? = null,
+    state: LazyListState = rememberLazyListState(),
+    content: LazyListScope.() -> Unit,
+) {
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = if (onBack == null) 30.sp else 22.sp) },
+            LargeTopAppBar(
+                title = { Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                actions = actions,
+                scrollBehavior = scroll,
+                colors = TopAppBarDefaults.largeTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface,
+                ),
             )
         },
+        bottomBar = bottomBar,
+        snackbarHost = { if (snackbar != null) SnackbarHost(snackbar) },
     ) { pad ->
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            state = state,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             content = content,
         )
     }
@@ -195,10 +259,10 @@ internal fun rememberServiceRunning(): Boolean {
     return running
 }
 
-// ---------- Home ----------
+// ---------- Extras ----------
 
 @Composable
-private fun HomeScreen(go: (Screen) -> Unit) {
+private fun ExtrasScreen(bottomBar: @Composable () -> Unit, open: (String) -> Unit) {
     val context = LocalContext.current
     val settings by Prefs.settings.collectAsStateWithLifecycle()
     val running = rememberServiceRunning()
@@ -208,49 +272,26 @@ private fun HomeScreen(go: (Screen) -> Unit) {
         onPauseOrDispose {}
     }
 
-    Page("Tuner", onBack = null) {
-        item {
-            Text(
-                "Make your phone yours.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 6.dp, bottom = 4.dp),
-            )
-        }
+    Page("Extras", onBack = null, bottomBar = bottomBar) {
         if (!running) item { ServiceCard(context) }
-
-        item { Section("Modules") }
         item {
             ModuleCard(
-                Icons.Rounded.VolumeUp, "Volume panel", "Your own volume slider in place of the stock one",
-                checked = settings.volumeEnabled, enabled = running,
-                onCheck = Prefs::setVolumeEnabled, onOpen = { go(Screen.VOLUME) },
+                Icons.Rounded.BatteryChargingFull, "Charging animation", "Plays when you plug in, ${settings.chargeStyle.label.lowercase()} style",
+                checked = settings.chargeEnabled, enabled = running,
+                onCheck = Prefs::setChargeEnabled, onOpen = { open("charge") },
             )
         }
         item {
             ModuleCard(
                 Icons.Rounded.TouchApp, "Edge panel", "Swipe from the edge for apps and tools",
                 checked = settings.edgeEnabled, enabled = running,
-                onCheck = Prefs::setEdgeEnabled, onOpen = { go(Screen.EDGE) },
-            )
-        }
-        item {
-            ModuleCard(
-                Icons.Rounded.BatteryChargingFull, "Charging animation", "Plays when you plug in, ${settings.chargeStyle.label.lowercase()} style",
-                checked = settings.chargeEnabled, enabled = running,
-                onCheck = Prefs::setChargeEnabled, onOpen = { go(Screen.CHARGE) },
-            )
-        }
-        item {
-            ModuleCard(
-                Icons.Rounded.History, "Notification history", "Every notification, including deleted messages",
-                checked = null, enabled = true, onCheck = {}, onOpen = { go(Screen.HISTORY) },
+                onCheck = Prefs::setEdgeEnabled, onOpen = { open("edge") },
             )
         }
         item {
             ModuleCard(
                 Icons.Rounded.GridView, "Quick tiles", "Caffeine, lock, screenshot and sound mode",
-                checked = null, enabled = true, onCheck = {}, onOpen = { go(Screen.TILES) },
+                checked = null, enabled = true, onCheck = {}, onOpen = { open("tiles") },
             )
         }
 
@@ -292,7 +333,7 @@ private fun HomeScreen(go: (Screen) -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text("Allow silent mode", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Android only lets apps with Do Not Disturb access switch the phone to silent. Without it, Tuner switches between ring and vibrate.",
+                                "Lets the Sound mode tile switch the phone to silent. Without it, the tile switches between ring and vibrate.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -312,7 +353,7 @@ private fun ServiceCard(context: Context) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Turn on Tuner", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                "The volume and edge panels draw over other apps through Android's Accessibility settings. " +
+                "The edge panel, charging animation and some tiles draw over other apps through Android's Accessibility settings. " +
                     "Tuner doesn't read what's on your screen or what you type.",
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -355,52 +396,6 @@ private fun ModuleCard(
             Spacer(Modifier.width(8.dp))
             if (checked != null) Switch(checked, onCheck, enabled = enabled)
             else Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
-        }
-    }
-}
-
-// ---------- Volume ----------
-
-@Composable
-private fun VolumeScreen(onBack: () -> Unit) {
-    val s by Prefs.settings.collectAsStateWithLifecycle()
-    val running = rememberServiceRunning()
-    Page("Volume panel", onBack) {
-        if (!running) item { NeedsService() }
-        item {
-            Group { SwitchRow("Use Tuner's volume panel", "Volume keys show this panel instead of the stock one", s.volumeEnabled, running, Prefs::setVolumeEnabled) }
-        }
-        item {
-            FilledTonalButton(
-                onClick = { TunerService.instance?.volume?.show() },
-                enabled = running, modifier = Modifier.fillMaxWidth(),
-            ) { Text("Preview") }
-        }
-        item { Section("Layout") }
-        item {
-            Group {
-                ChoiceRow("Side", listOf(Side.LEFT to "Left", Side.RIGHT to "Right"), s.volumeSide, Prefs::setVolumeSide)
-                ChoiceRow(
-                    "Volume keys change",
-                    listOf(KeyStream.AUTO to "Auto", KeyStream.MEDIA to "Media"),
-                    s.volumeKeys, Prefs::setVolumeKeys,
-                )
-                Text(
-                    if (s.volumeKeys == KeyStream.AUTO) "Media volume while something is playing, ring volume otherwise."
-                    else "Always media volume, like most music players expect.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
-                )
-                ChoiceRow("Hide after", listOf(2000 to "2 s", 3000 to "3 s", 5000 to "5 s"), s.volumeTimeoutMs, Prefs::setVolumeTimeout)
-            }
-        }
-        item {
-            Text(
-                "During calls, and in camera apps where the volume keys take photos, the keys work as usual. " +
-                    "With the screen off they control music the normal way.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 6.dp),
-            )
         }
     }
 }

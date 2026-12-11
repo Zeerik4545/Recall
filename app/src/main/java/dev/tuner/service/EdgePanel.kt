@@ -56,6 +56,11 @@ import kotlinx.coroutines.withContext
 
 private const val COLUMNS = 4
 
+internal val PanelBg = Color(0xF2141418)
+internal val TrackBg = Color(0xFF2A2A31)
+internal val OnPanel = Color(0xFFEDEDF2)
+internal val OnPanelDim = Color(0xFF9A9AA6)
+
 @Composable
 fun EdgePanel(m: EdgeModule) {
     val settings by Prefs.settings.collectAsStateWithLifecycle()

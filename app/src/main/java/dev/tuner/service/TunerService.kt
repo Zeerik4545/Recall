@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.PixelFormat
-import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -25,8 +24,6 @@ import kotlinx.coroutines.launch
 /** The one service behind every Tuner module. Users turn it on once in Accessibility settings. */
 class TunerService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    lateinit var volume: VolumeModule
-        private set
     lateinit var edge: EdgeModule
         private set
     lateinit var caffeine: Caffeine
@@ -36,7 +33,6 @@ class TunerService : AccessibilityService() {
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            volume.hide()
             edge.close()
             charge.dismiss()
             caffeine.set(false) // Caffeine lasts until the screen goes off
@@ -54,7 +50,6 @@ class TunerService : AccessibilityService() {
         instance?.takeIf { it !== this }?.shutdown()
         teardownModules()
 
-        volume = VolumeModule(this, scope)
         edge = EdgeModule(this, scope)
         caffeine = Caffeine(this)
         charge = ChargeModule(this, scope)
@@ -63,7 +58,6 @@ class TunerService : AccessibilityService() {
             Prefs.settings.collect { s ->
                 edge.apply(s)
                 charge.apply(s.chargeEnabled)
-                if (s.volumeEnabled) volume.prepare() else volume.destroy()
             }
         }
         instance = this
@@ -73,27 +67,15 @@ class TunerService : AccessibilityService() {
     private fun teardownModules() {
         settingsJob?.cancel()
         settingsJob = null
-        if (::volume.isInitialized) {
+        if (::edge.isInitialized) {
             runCatching { unregisterReceiver(screenOff) }
-            volume.destroy()
             edge.destroy()
             charge.destroy()
             caffeine.set(false)
         }
     }
 
-    override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (!::volume.isInitialized || !Prefs.settings.value.volumeEnabled) return false
-        return volume.onKey(event)
-    }
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = event.packageName?.toString() ?: return
-        // Our own overlays and the system shade aren't "the app in front".
-        if (pkg == packageName || pkg == "com.android.systemui" || !::volume.isInitialized) return
-        volume.foregroundPackage = pkg
-    }
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {}
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)

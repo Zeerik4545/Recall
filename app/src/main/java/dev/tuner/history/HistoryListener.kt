@@ -48,10 +48,14 @@ class HistoryListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
+        val settings = Prefs.settings.value
+        if (!settings.historySaving || !settings.savesFrom(sbn.packageName)) return
         val n = sbn.notification
         // Media players, downloads, navigation and "app is running" notices aren't worth keeping.
         if (n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE or Notification.FLAG_GROUP_SUMMARY) != 0) return
         if (n.category == Notification.CATEGORY_PROGRESS || n.category == Notification.CATEGORY_TRANSPORT) return
+
+        if (settings.historySkipSilent && isSilent(sbn)) return
 
         val entries = read(sbn.packageName, n)
         if (entries.isEmpty()) return
@@ -59,6 +63,12 @@ class HistoryListener : NotificationListenerService() {
             db.add(entries)
             prune()
         }
+    }
+
+    private fun isSilent(sbn: StatusBarNotification): Boolean {
+        val ranking = Ranking()
+        if (!currentRanking.getRanking(sbn.key, ranking)) return false
+        return ranking.importance <= android.app.NotificationManager.IMPORTANCE_LOW
     }
 
     private fun prune() {
@@ -71,10 +81,11 @@ class HistoryListener : NotificationListenerService() {
     @Suppress("DEPRECATION")
     private fun read(pkg: String, n: Notification): List<Entry> {
         val x = n.extras
-        val title = x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+        val rawTitle = x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
             ?: x.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
             ?: x.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             ?: ""
+        val title = cleanTitle(rawTitle)
 
         val messages = x.getParcelableArray(Notification.EXTRA_MESSAGES)
         if (!messages.isNullOrEmpty()) {
@@ -103,6 +114,11 @@ class HistoryListener : NotificationListenerService() {
     }
 
     companion object {
+        private val countSuffix = Regex("""\s*[(（]\d+\s+(new\s+)?messages?[)）]\s*$""", RegexOption.IGNORE_CASE)
+
+        /** WhatsApp and others append "(3 messages)" to chat names; drop it so a chat keeps one name. */
+        fun cleanTitle(title: String) = title.replace(countSuffix, "").trim()
+
         private val _connected = MutableStateFlow(false)
         val connected: StateFlow<Boolean> = _connected.asStateFlow()
     }

@@ -1,5 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="service_summary">Volume panel, edge panel and quick tiles</string>
-    <string name="service_description">Tuner uses this to draw its volume panel and edge panel, to see volume key presses so it can show its own volume panel, and to take screenshots, lock the screen and open notifications for you. It reads which app is open only to leave the volume keys alone in camera apps. It does not read screen content or what you type.</string>
+    <string name="app_name">Tuner</string>
+    <string name="service_summary">Edge panel, charging animation and quick tiles</string>
+    <string name="service_description">Tuner uses this to draw its edge panel and charging animation over other apps, and to take screenshots, lock the screen and open notifications for you. It does not read screen content or what you type.</string>
 </resources>

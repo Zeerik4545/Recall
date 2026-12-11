@@ -9,16 +9,13 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class Side { LEFT, RIGHT }
 
+/** Which apps notification history saves from. */
+enum class HistoryMode { ALL_EXCEPT, ONLY }
+
 enum class ChargeStyle(val label: String) { RING("Ring"), WAVE("Wave"), PULSE("Pulse") }
 
-/** Which volume the keys change when nothing says otherwise. */
-enum class KeyStream { AUTO, MEDIA }
 
 data class Settings(
-    val volumeEnabled: Boolean = false,
-    val volumeSide: Side = Side.RIGHT,
-    val volumeKeys: KeyStream = KeyStream.AUTO,
-    val volumeTimeoutMs: Int = 3000,
     val edgeEnabled: Boolean = false,
     val edgeSide: Side = Side.LEFT,
     /** 0 = top of the screen, 1 = bottom. */
@@ -29,7 +26,19 @@ data class Settings(
     val chargeStyle: ChargeStyle = ChargeStyle.RING,
     val chargeDurationMs: Int = 3000,
     val historyDays: Int = 30,
-)
+    val historySaving: Boolean = true,
+    val historyMode: HistoryMode = HistoryMode.ALL_EXCEPT,
+    /** Apps not saved in ALL_EXCEPT mode. */
+    val historyExcluded: Set<String> = emptySet(),
+    /** The only apps saved in ONLY mode. Kept separately so switching modes loses neither list. */
+    val historyIncluded: Set<String> = emptySet(),
+    val historySkipSilent: Boolean = false,
+) {
+    fun savesFrom(pkg: String) = when (historyMode) {
+        HistoryMode.ALL_EXCEPT -> pkg !in historyExcluded
+        HistoryMode.ONLY -> pkg in historyIncluded
+    }
+}
 
 val Accents = listOf(
     0xFF7C5CFF.toInt(), // violet
@@ -59,10 +68,6 @@ object Prefs {
     }
 
     private fun read() = Settings(
-        volumeEnabled = sp.getBoolean("volume_enabled", false),
-        volumeSide = Side.valueOf(sp.getString("volume_side", Side.RIGHT.name)!!),
-        volumeKeys = KeyStream.valueOf(sp.getString("volume_keys", KeyStream.AUTO.name)!!),
-        volumeTimeoutMs = sp.getInt("volume_timeout", 3000),
         edgeEnabled = sp.getBoolean("edge_enabled", false),
         edgeSide = Side.valueOf(sp.getString("edge_side", Side.LEFT.name)!!),
         edgePosition = sp.getFloat("edge_position", 0.35f),
@@ -72,14 +77,16 @@ object Prefs {
         chargeStyle = runCatching { ChargeStyle.valueOf(sp.getString("charge_style", "RING")!!) }.getOrDefault(ChargeStyle.RING),
         chargeDurationMs = sp.getInt("charge_duration", 3000),
         historyDays = sp.getInt("history_days", 30),
+        historySaving = sp.getBoolean("history_saving", true),
+        historyMode = runCatching { HistoryMode.valueOf(sp.getString("history_mode", "ALL_EXCEPT")!!) }.getOrDefault(HistoryMode.ALL_EXCEPT),
+        // System UI and Android itself mostly post battery and USB notices, so they start excluded.
+        historyExcluded = sp.getStringSet("history_excluded", null)?.toSet() ?: setOf("android", "com.android.systemui"),
+        historyIncluded = sp.getStringSet("history_included", null)?.toSet() ?: emptySet(),
+        historySkipSilent = sp.getBoolean("history_skip_silent", false),
     )
 
     fun update(block: SharedPreferences.Editor.() -> Unit) = sp.edit().apply(block).apply()
 
-    fun setVolumeEnabled(v: Boolean) = update { putBoolean("volume_enabled", v) }
-    fun setVolumeSide(v: Side) = update { putString("volume_side", v.name) }
-    fun setVolumeKeys(v: KeyStream) = update { putString("volume_keys", v.name) }
-    fun setVolumeTimeout(v: Int) = update { putInt("volume_timeout", v) }
     fun setEdgeEnabled(v: Boolean) = update { putBoolean("edge_enabled", v) }
     fun setEdgeSide(v: Side) = update { putString("edge_side", v.name) }
     fun setEdgePosition(v: Float) = update { putFloat("edge_position", v) }
@@ -89,4 +96,20 @@ object Prefs {
     fun setChargeStyle(v: ChargeStyle) = update { putString("charge_style", v.name) }
     fun setChargeDuration(v: Int) = update { putInt("charge_duration", v) }
     fun setHistoryDays(v: Int) = update { putInt("history_days", v) }
+    fun setHistorySaving(v: Boolean) = update { putBoolean("history_saving", v) }
+    fun setHistoryMode(v: HistoryMode) = update { putString("history_mode", v.name) }
+    fun setHistorySkipSilent(v: Boolean) = update { putBoolean("history_skip_silent", v) }
+
+    /** Turns saving from one app on or off, in whichever mode is active. */
+    fun setSavesFrom(pkg: String, save: Boolean) {
+        val s = settings.value
+        when (s.historyMode) {
+            HistoryMode.ALL_EXCEPT -> update {
+                putStringSet("history_excluded", if (save) s.historyExcluded - pkg else s.historyExcluded + pkg)
+            }
+            HistoryMode.ONLY -> update {
+                putStringSet("history_included", if (save) s.historyIncluded + pkg else s.historyIncluded - pkg)
+            }
+        }
+    }
 }
