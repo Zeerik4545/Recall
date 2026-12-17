@@ -63,31 +63,55 @@ class HistoryDb private constructor(context: Context) :
         if (added > 0) _changes.value++
     }
 
-    fun query(search: String, pkg: String?, limit: Int = 600): List<Entry> {
-        val where = buildList {
-            if (pkg != null) add("pkg = ?")
-            if (search.isNotBlank()) add("(title LIKE ? OR text LIKE ?)")
-        }.joinToString(" AND ").ifEmpty { null }
-        val like = "%${search.trim()}%"
-        val args = buildList {
-            if (pkg != null) add(pkg)
-            if (search.isNotBlank()) { add(like); add(like) }
-        }.toTypedArray()
-        return readableDatabase.query("entries", null, where, args, null, null, "time DESC", "$limit").use { c ->
+    /** What the feed is showing: optional search text, app and time window [from, to). */
+    data class Filter(val search: String = "", val pkg: String? = null, val from: Long? = null, val to: Long? = null)
+
+    private fun where(f: Filter, withPkg: Boolean = true): Pair<String?, Array<String>> {
+        val clauses = ArrayList<String>()
+        val args = ArrayList<String>()
+        if (withPkg && f.pkg != null) { clauses += "pkg = ?"; args += f.pkg }
+        if (f.search.isNotBlank()) {
+            val like = "%${f.search.trim()}%"
+            clauses += "(title LIKE ? OR text LIKE ?)"; args += like; args += like
+        }
+        if (f.from != null) { clauses += "time >= ?"; args += "${f.from}" }
+        if (f.to != null) { clauses += "time < ?"; args += "${f.to}" }
+        return clauses.joinToString(" AND ").ifEmpty { null } to args.toTypedArray()
+    }
+
+    /** Newest first. The feed asks for more as you scroll, so old notifications stay reachable. */
+    fun query(f: Filter, limit: Int): List<Entry> {
+        val (w, args) = where(f)
+        return readableDatabase.query("entries", null, w, args, null, null, "time DESC", "$limit").use { c ->
             buildList {
                 while (c.moveToNext()) add(Entry(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4)))
             }
         }
     }
 
-    fun apps(): List<AppCount> =
-        readableDatabase.rawQuery("SELECT pkg, COUNT(*) FROM entries GROUP BY pkg ORDER BY MAX(time) DESC", null).use { c ->
-            buildList { while (c.moveToNext()) add(AppCount(c.getString(0), c.getInt(1))) }
-        }
+    /** How many entries match, and from how many apps. */
+    fun stats(f: Filter): Pair<Int, Int> {
+        val (w, args) = where(f)
+        return readableDatabase.rawQuery("SELECT COUNT(*), COUNT(DISTINCT pkg) FROM entries" + (w?.let { " WHERE $it" } ?: ""), args)
+            .use { it.moveToFirst(); it.getInt(0) to it.getInt(1) }
+    }
+
+    /** Apps with entries matching the filter (ignoring its app), busiest-recent first. */
+    fun apps(f: Filter = Filter()): List<AppCount> {
+        val (w, args) = where(f, withPkg = false)
+        return readableDatabase.rawQuery(
+            "SELECT pkg, COUNT(*) FROM entries" + (w?.let { " WHERE $it" } ?: "") + " GROUP BY pkg ORDER BY MAX(time) DESC", args,
+        ).use { c -> buildList { while (c.moveToNext()) add(AppCount(c.getString(0), c.getInt(1))) } }
+    }
+
+    /** Time of the oldest saved entry, if any. */
+    fun oldest(): Long? = readableDatabase.rawQuery("SELECT MIN(time) FROM entries", null).use {
+        if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+    }
 
     /** One conversation (or one app's notifications with the same title), oldest first. */
     fun thread(pkg: String, title: String): List<Entry> =
-        readableDatabase.query("entries", null, "pkg = ? AND title = ?", arrayOf(pkg, title), null, null, "time ASC", "1000").use { c ->
+        readableDatabase.query("entries", null, "pkg = ? AND title = ?", arrayOf(pkg, title), null, null, "time ASC", "5000").use { c ->
             buildList { while (c.moveToNext()) add(Entry(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4))) }
         }
 
@@ -121,7 +145,9 @@ class HistoryDb private constructor(context: Context) :
         _changes.value++
     }
 
+    /** Deletes entries older than [days]; 0 or less keeps everything. */
     fun prune(days: Int) {
+        if (days <= 0) return
         val cutoff = System.currentTimeMillis() - days * 86_400_000L
         if (writableDatabase.delete("entries", "time < ?", arrayOf("$cutoff")) > 0) _changes.value++
     }

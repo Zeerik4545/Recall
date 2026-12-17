@@ -102,6 +102,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -135,27 +136,40 @@ fun TunerApp() {
     val stack = saved.map(Route::load)
     val route = stack.last()
     fun go(r: Route) { saved = ArrayList(saved + r.save()) }
-    fun back() { if (saved.size > 1) saved = ArrayList(saved.dropLast(1)) }
+    // Each screen keeps its own saved state (filters, scroll position) while it's in the stack,
+    // so coming back from a conversation lands exactly where you left the feed.
+    val holder = rememberSaveableStateHolder()
+    fun back() {
+        if (saved.size > 1) {
+            holder.removeState(saved.last())
+            saved = ArrayList(saved.dropLast(1))
+        }
+    }
     fun tab(name: String) { saved = arrayListOf(Route(name).save()) }
 
     BackHandler(stack.size > 1) { back() }
     // Going back from Extras lands on History, like most apps with tabs.
     BackHandler(stack.size == 1 && route.name != "history") { tab("history") }
 
+    holder.SaveableStateProvider(route.save()) { Screen(route, ::go, ::back, ::tab) }
+}
+
+@Composable
+private fun Screen(route: Route, go: (Route) -> Unit, back: () -> Unit, tab: (String) -> Unit) {
     when (route.name) {
         "history" -> HistoryFeed(
             toolbar = { onSearch -> RecallToolbar("history", { tab(it) }, onSearch) },
             openThread = { pkg, title -> go(Route("thread", pkg, title)) },
             openSettings = { go(Route("history_settings")) },
         )
-        "thread" -> ThreadScreen(route.a, route.b, ::back)
-        "history_settings" -> HistorySettingsScreen(::back) { go(Route("choose_apps")) }
-        "choose_apps" -> ChooseAppsScreen(::back)
+        "thread" -> ThreadScreen(route.a, route.b, back)
+        "history_settings" -> HistorySettingsScreen(back) { go(Route("choose_apps")) }
+        "choose_apps" -> ChooseAppsScreen(back)
         "extras" -> ExtrasScreen({ RecallToolbar("extras", { t -> tab(t) }, { tab("history") }) }) { go(Route(it)) }
-        "edge" -> EdgeScreen(onBack = ::back, onPick = { go(Route("pick_apps")) })
-        "pick_apps" -> PickAppsScreen(::back)
-        "tiles" -> TilesScreen(::back)
-        "charge" -> ChargeScreen(::back)
+        "edge" -> EdgeScreen(onBack = back, onPick = { go(Route("pick_apps")) })
+        "pick_apps" -> PickAppsScreen(back)
+        "tiles" -> TilesScreen(back)
+        "charge" -> ChargeScreen(back)
         else -> tab("history")
     }
 }
@@ -222,7 +236,7 @@ private fun ExtrasScreen(toolbar: @Composable () -> Unit, open: (String) -> Unit
             item {
                 Group {
                     LinkRow(
-                        "Allow silent mode", icon = RowIcon(MaterialShapes.Pill, Icons.Rounded.DoNotDisturbOn, Tone.SECONDARY), subtitle =
+                        "Allow silent mode", icon = RowIcon(Icons.Rounded.DoNotDisturbOn, Tone.SECONDARY), subtitle =
                         "Lets the Sound mode tile switch the phone to silent. Without it, the tile switches between ring and vibrate.",
                     ) { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
                 }

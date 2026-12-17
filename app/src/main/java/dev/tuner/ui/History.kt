@@ -16,6 +16,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -183,16 +193,11 @@ private fun dayLabel(time: Long): String = when {
     DateUtils.isToday(time) -> "Today"
     DateUtils.isToday(time + 86_400_000L) -> "Yesterday"
     System.currentTimeMillis() - time < 6 * 86_400_000L -> DateFormat.format("EEEE", time).toString()
-    else -> DateFormat.format("EEE d MMM", time).toString()
+    DateFormat.format("yyyy", time) == DateFormat.format("yyyy", System.currentTimeMillis()) -> DateFormat.format("EEE d MMM", time).toString()
+    else -> DateFormat.format("EEE d MMM yyyy", time).toString()
 }
 
 private fun timeLabel(context: Context, time: Long) = DateFormat.getTimeFormat(context).format(time)
-
-private fun startOfToday(): Long = java.util.Calendar.getInstance().run {
-    set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
-    set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
-    timeInMillis
-}
 
 @Composable
 private fun AppIcon(pkg: String, size: Int) {
@@ -241,6 +246,10 @@ private fun groupEntries(list: List<Entry>): List<EntryGroup> {
 
 // ---------- The history feed ----------
 
+private const val PAGE = 300
+
+private class Feed(val groups: List<EntryGroup>, val loaded: Int)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HistoryFeed(
@@ -255,15 +264,24 @@ internal fun HistoryFeed(
     val granted = rememberListenerAccess()
     var search by rememberSaveable { mutableStateOf("") }
     var app by rememberSaveable { mutableStateOf<String?>(null) }
+    var range by rememberSaveable(stateSaver = DateRange.Saver) { mutableStateOf(DateRange.ANY) }
+    // Grows as you scroll; starts over whenever the filters change.
+    var limit by rememberSaveable(search, app, range) { mutableIntStateOf(PAGE) }
     val changes by db.changes.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val apps by produceState(emptyList<AppCount>(), changes) { value = withContext(Dispatchers.IO) { db.apps() } }
-    val today by produceState(0, changes) { value = withContext(Dispatchers.IO) { db.countSince(startOfToday()) } }
-    val groups by produceState<List<EntryGroup>?>(null, changes, search, app) {
-        value = withContext(Dispatchers.IO) { groupEntries(db.query(search, app)) }
+    val filter = remember(search, app, range, changes) {
+        val (from, to) = range.bounds()
+        HistoryDb.Filter(search, app, from, to)
     }
+    val apps by produceState(emptyList<AppCount>(), filter) { value = withContext(Dispatchers.IO) { db.apps(filter) } }
+    val stats by produceState(0 to 0, filter) { value = withContext(Dispatchers.IO) { db.stats(filter) } }
+    val oldest by produceState<Long?>(null, changes) { value = withContext(Dispatchers.IO) { db.oldest() } }
+    val feed by produceState<Feed?>(null, filter, limit) {
+        value = withContext(Dispatchers.IO) { db.query(filter, limit).let { Feed(groupEntries(it), it.size) } }
+    }
+    val hasMore = feed?.let { it.loaded >= limit } == true
 
     fun delete(g: EntryGroup) {
         val removed = g.entries
@@ -288,9 +306,15 @@ internal fun HistoryFeed(
         }
     }
 
-    val total = apps.sumOf { it.count }
     val listState = rememberLazyListState()
     val showTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 8 } }
+    val nearEnd by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 6
+        }
+    }
+    LaunchedEffect(nearEnd, hasMore) { if (nearEnd && hasMore) limit += PAGE }
 
     Page(
         "Recall", onBack = null,
@@ -313,23 +337,30 @@ internal fun HistoryFeed(
         when {
             !granted -> item { AccessCard() }
             !s.historySaving -> item { PausedCard() }
-            else -> item { Box(Modifier.padding(bottom = 12.dp)) { Hero(today, total, apps.size) } }
         }
-        item {
-            Box(Modifier.padding(bottom = 8.dp)) {
+        item(key = "summary") {
+            Box(Modifier.padding(bottom = 12.dp)) {
+                Summary(range, stats.first, stats.second, filtered = search.isNotBlank() || app != null)
+            }
+        }
+        item(key = "search") {
+            Box(Modifier.padding(bottom = 10.dp)) {
                 SearchField(search, { search = it }, "Search notifications", Modifier.focusRequester(searchFocus))
             }
         }
-        if (apps.size > 1) item { Box(Modifier.padding(bottom = 4.dp)) { AppBubbles(apps, app) { app = it } } }
+        item(key = "dates") { Box(Modifier.padding(bottom = 6.dp)) { DateChips(range, oldest) { range = it } } }
+        if (apps.size > 1 || app != null) item(key = "apps") {
+            Box(Modifier.padding(bottom = 4.dp)) { AppBubbles(apps, app) { app = it } }
+        }
 
-        val list = groups
+        val list = feed
         when {
             list == null -> item {
                 Box(Modifier.fillMaxWidth().padding(top = 64.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(72.dp)) }
             }
-            list.isEmpty() -> item { EmptyState(search, app, granted) }
+            list.groups.isEmpty() -> item { EmptyState(search, app, range, granted, s.historyDays, oldest) }
             else -> {
-                list.groupBy { dayLabel(it.latest.time) }.forEach { (day, inDay) ->
+                list.groups.groupBy { dayLabel(it.latest.time) }.forEach { (day, inDay) ->
                     stickyHeader(key = "day-$day-${inDay.first().latest.id}") { DayHeader(day, inDay.sumOf { it.entries.size }) }
                     inDay.forEachIndexed { i, g ->
                         val shape = segmentShape(i, inDay.size)
@@ -347,63 +378,64 @@ internal fun HistoryFeed(
                         }
                     }
                 }
+                item(key = "end") {
+                    if (hasMore) Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                        LoadingIndicator(Modifier.size(48.dp))
+                    } else EndOfList(range, s.historyDays, oldest)
+                }
             }
         }
     }
 }
 
-/** The big colourful card at the top: today's count in huge type over a slowly turning burst. */
+/**
+ * What you're looking at, in one glance: the chosen time span, how many notifications it holds
+ * and from how many apps. The number is the one thing on the screen worth big type.
+ */
 @Composable
-private fun Hero(today: Int, total: Int, apps: Int) {
-    val spin = rememberInfiniteTransition(label = "hero")
-    val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(40_000, easing = LinearEasing)), label = "angle")
-    val shown by animateIntAsState(today, tween(900, easing = FastOutSlowInEasing), label = "count")
-    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(40.dp), modifier = Modifier.fillMaxWidth()) {
-        Box(Modifier.heightIn(min = 216.dp)) {
-            Box(
-                Modifier.size(230.dp).align(Alignment.CenterEnd).offset(x = 70.dp)
-                    .graphicsLayer { rotationZ = angle }
-                    .clip(MaterialShapes.SoftBurst.toShape())
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+private fun Summary(range: DateRange, count: Int, apps: Int, filtered: Boolean) {
+    val rangeLabel = range.label(LocalContext.current)
+    val still = rememberReducedMotion()
+    val shown by animateIntAsState(count, if (still) snap() else tween(600, easing = FastOutSlowInEasing), label = "count")
+    val number = remember(shown) { java.text.NumberFormat.getIntegerInstance().format(shown) }
+    val noun = if (count == 1) "notification" else "notifications"
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shape = RoundedCornerShape(OuterRadius + 4.dp), modifier = Modifier.fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$rangeLabel: $count ${if (filtered) "matching " else ""}$noun from $apps ${if (apps == 1) "app" else "apps"}"
+            },
+    ) {
+        Row(Modifier.padding(start = 24.dp, end = 20.dp, top = 20.dp, bottom = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(rangeLabel, style = MaterialTheme.typography.titleMediumEmphasized)
+                Text(number, style = MaterialTheme.typography.displayMediumEmphasized, maxLines = 1)
+                Text(
+                    "${if (filtered) "matching " else ""}$noun · $apps ${if (apps == 1) "app" else "apps"}",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                )
+            }
+            ShapeIcon(
+                MaterialShapes.Cookie9Sided, if (range.kind == DateRange.Kind.ANY) Icons.Rounded.History else Icons.Rounded.CalendarMonth, 72.dp,
+                MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary,
             )
-            Box(
-                Modifier.size(110.dp).align(Alignment.TopEnd).offset(x = (-24).dp, y = 22.dp)
-                    .graphicsLayer { rotationZ = -angle * 1.5f }
-                    .clip(MaterialShapes.Cookie9Sided.toShape())
-                    .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.NotificationsActive, null, tint = MaterialTheme.colorScheme.onTertiary,
-                    modifier = Modifier.size(40.dp).graphicsLayer { rotationZ = angle * 1.5f },
-                )
-            }
-            Column(Modifier.align(Alignment.BottomStart).padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 22.dp)) {
-                Text("Today", style = MaterialTheme.typography.titleLargeEmphasized, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                Text(
-                    "$shown", color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    style = MaterialTheme.typography.displayLargeEmphasized.copy(fontSize = 88.sp, lineHeight = 96.sp),
-                )
-                Text(
-                    "$total saved · $apps ${if (apps == 1) "app" else "apps"}",
-                    style = MaterialTheme.typography.bodyLargeEmphasized, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                )
-            }
         }
     }
 }
 
-/** Apps as shape bubbles; the chosen one morphs into a cookie and fills with colour. */
+/** Apps as round bubbles; the chosen one morphs into a cookie, so selection reads at a glance. */
 @Composable
 private fun AppBubbles(apps: List<AppCount>, selected: String?, onSelect: (String?) -> Unit) {
     val context = LocalContext.current
+    // Keep the chosen app visible even when the date range has nothing from it.
+    val shown = if (selected != null && apps.none { it.pkg == selected }) listOf(AppCount(selected, 0)) + apps else apps
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
         item(key = "all") {
-            Bubble(selected == null, "All", null, { onSelect(null) }) {
+            Bubble(selected == null, "All apps", null, { onSelect(null) }) {
                 Icon(Icons.Rounded.Apps, null, Modifier.size(28.dp))
             }
         }
-        items(apps, key = { it.pkg }) { a ->
+        items(shown, key = { it.pkg }) { a ->
             Bubble(selected == a.pkg, appLabel(context, a.pkg), a.count, { onSelect(if (selected == a.pkg) null else a.pkg) }) {
                 AppIcon(a.pkg, 36)
             }
@@ -419,7 +451,9 @@ private fun Bubble(selected: Boolean, label: String, count: Int?, onClick: () ->
     )
     val source = remember { MutableInteractionSource() }
     Column(
-        Modifier.width(68.dp).pressScale(source).clickable(source, indication = null, onClick = onClick),
+        Modifier.width(68.dp).pressScale(source)
+            .selectable(selected, interactionSource = source, indication = null, role = Role.Tab, onClick = onClick)
+            .semantics { contentDescription = if (count == null) label else "$label, $count" },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box {
@@ -431,12 +465,12 @@ private fun Bubble(selected: Boolean, label: String, count: Int?, onClick: () ->
                     content()
                 }
             }
-            if (count != null) Surface(
-                color = MaterialTheme.colorScheme.tertiary, contentColor = MaterialTheme.colorScheme.onTertiary,
+            if (count != null && count > 0) Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp),
             ) {
                 Text(
-                    if (count > 99) "99+" else "$count", style = MaterialTheme.typography.labelSmallEmphasized,
+                    if (count > 999) "999+" else "$count", style = MaterialTheme.typography.labelSmallEmphasized,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                 )
             }
@@ -448,6 +482,31 @@ private fun Bubble(selected: Boolean, label: String, count: Int?, onClick: () ->
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+/** Explains why the list stops: nothing older, or older ones were removed by the keep-for setting. */
+@Composable
+private fun EndOfList(range: DateRange, keepDays: Int, oldest: Long?) {
+    val rangeLabel = range.label(LocalContext.current)
+    val older = range.kind == DateRange.Kind.ANY && keepDays > 0
+    Column(
+        Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 8.dp, start = 24.dp, end = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            if (range.kind == DateRange.Kind.ANY) "That's everything" else "That's everything from ${if (range.kind == DateRange.Kind.CUSTOM) rangeLabel else rangeLabel.replaceFirstChar { it.lowercase() }}",
+            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+        )
+        if (older && oldest != null) Text(
+            "Recall keeps notifications for ${keepLabel(keepDays)}. Change it in Settings.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+        )
+    }
+}
+
+internal fun keepLabel(days: Int) = when (days) {
+    365 -> "a year"
+    else -> "$days days"
 }
 
 @Composable
@@ -493,24 +552,36 @@ private fun GroupCard(g: EntryGroup, shape: Shape, onOpen: () -> Unit, onDelete:
     val shown = g.entries.take(3).reversed()
     val more = g.entries.size - shown.size
     val source = remember { MutableInteractionSource() }
-    val tone = appTone(g.pkg)
+    val label = appLabel(context, g.pkg)
+    fun copyAll() = copy(context, (listOf(g.title) + g.entries.reversed().map { it.text }).filter { it.isNotBlank() }.joinToString("\n"))
     Box(Modifier.pressScale(source)) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = shape, modifier = Modifier.fillMaxWidth()) {
             Row(
-                Modifier.combinedClickable(interactionSource = source, indication = LocalIndication.current, onClick = onOpen, onLongClick = { menu = true })
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                Modifier
+                    .semantics {
+                        // Swipe and long-press aren't available to everyone; offer the same actions here.
+                        customActions = listOf(
+                            CustomAccessibilityAction("Copy") { copyAll(); true },
+                            CustomAccessibilityAction("Open $label") { openApp(context, g.pkg); true },
+                            CustomAccessibilityAction("Delete") { onDelete(); true },
+                            CustomAccessibilityAction("Stop saving $label") { onStopSaving(); true },
+                        )
+                    }
+                    .combinedClickable(
+                        interactionSource = source, indication = LocalIndication.current,
+                        onClickLabel = "Open conversation", onLongClickLabel = "More options",
+                        onClick = onOpen, onLongClick = { menu = true },
+                    )
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                Box(
-                    Modifier.size(52.dp).clip(appShape(g.pkg).toShape()).background(tone.container()),
-                    contentAlignment = Alignment.Center,
-                ) { AppIcon(g.pkg, 30) }
+                AppIcon(g.pkg, 40)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f).animateContentSize()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            appLabel(context, g.pkg), Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelLargeEmphasized, color = tone.strong(),
+                            label, Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         Text(timeLabel(context, g.latest.time), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -529,8 +600,8 @@ private fun GroupCard(g: EntryGroup, shape: Shape, onOpen: () -> Unit, onDelete:
                         )
                     }
                     if (more > 0) Surface(
-                        color = tone.container(), contentColor = tone.onContainer(), shape = RoundedCornerShape(50),
-                        modifier = Modifier.padding(top = 8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        shape = CircleShape, modifier = Modifier.padding(top = 8.dp),
                     ) {
                         Text(
                             "+$more more", style = MaterialTheme.typography.labelMediumEmphasized,
@@ -543,13 +614,10 @@ private fun GroupCard(g: EntryGroup, shape: Shape, onOpen: () -> Unit, onDelete:
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem(
                 { Text("Copy") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
-                onClick = {
-                    menu = false
-                    copy(context, (listOf(g.title) + g.entries.reversed().map { it.text }).filter { it.isNotBlank() }.joinToString("\n"))
-                },
+                onClick = { menu = false; copyAll() },
             )
             DropdownMenuItem(
-                { Text("Open ${appLabel(context, g.pkg)}") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
+                { Text("Open $label") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
                 onClick = { menu = false; openApp(context, g.pkg) },
             )
             DropdownMenuItem(
@@ -565,24 +633,34 @@ private fun GroupCard(g: EntryGroup, shape: Shape, onOpen: () -> Unit, onDelete:
 }
 
 @Composable
-private fun EmptyState(search: String, app: String?, granted: Boolean) {
+private fun EmptyState(search: String, app: String?, range: DateRange, granted: Boolean, keepDays: Int, oldest: Long?) {
+    val rangeLabel = range.label(LocalContext.current)
+    val anyTime = range.kind == DateRange.Kind.ANY
+    // A range that starts before anything was kept: say why it's empty.
+    val beforeKept = !anyTime && keepDays > 0 && range.bounds().second?.let { to -> oldest == null || to <= oldest } == true
     Column(
         Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        MorphingBlob(Icons.Rounded.NotificationsActive, 132.dp)
+        MorphingBlob(if (anyTime) Icons.Rounded.NotificationsActive else Icons.Rounded.CalendarMonth, 132.dp)
         Spacer(Modifier.height(8.dp))
         Text(
             when {
                 search.isNotBlank() -> "Nothing matches “$search”"
+                !anyTime -> "Nothing from ${if (range.kind == DateRange.Kind.CUSTOM) rangeLabel else rangeLabel.replaceFirstChar { it.lowercase() }}"
                 app != null -> "Nothing saved from this app"
                 granted -> "No notifications yet"
                 else -> "Nothing saved yet"
             },
-            style = MaterialTheme.typography.titleLargeEmphasized,
+            style = MaterialTheme.typography.titleLargeEmphasized, textAlign = TextAlign.Center,
         )
         Text(
-            if (granted) "New notifications show up here as they arrive." else "Allow notification access above to start.",
+            when {
+                !granted -> "Allow notification access above to start."
+                beforeKept -> "Recall keeps notifications for ${keepLabel(keepDays)}, so older ones were removed. Notifications from before Recall was installed can't be recovered."
+                search.isNotBlank() || app != null || !anyTime -> "Try another search, app or date."
+                else -> "New notifications show up here as they arrive."
+            },
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
     }
@@ -645,13 +723,10 @@ internal fun ThreadScreen(pkg: String, title: String, onBack: () -> Unit) {
     ) {
         item {
             Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                val spin = rememberInfiniteTransition(label = "thread")
-                val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(30_000, easing = LinearEasing)), label = "angle")
-                val tone = appTone(pkg)
-                Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
-                    Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = angle }.clip(appShape(pkg).toShape()).background(tone.container()))
-                    AppIcon(pkg, 64)
-                }
+                Box(
+                    Modifier.size(112.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) { AppIcon(pkg, 60) }
                 Spacer(Modifier.height(10.dp))
                 Text(
                     "${entries?.size ?: 0} saved from ${appLabel(context, pkg)}",
@@ -760,9 +835,9 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
     Page("Settings", onBack, subtitle = "Notification history") {
         item {
             Group {
-                SwitchRow("Save notifications", icon = RowIcon(MaterialShapes.Cookie9Sided, Icons.Rounded.NotificationsActive, Tone.PRIMARY), subtitle = if (s.historySaving) "New notifications are saved as they arrive" else "Paused: nothing new is saved", checked = s.historySaving, onChange = Prefs::setHistorySaving)
+                SwitchRow("Save notifications", icon = RowIcon(Icons.Rounded.NotificationsActive, Tone.PRIMARY), subtitle = if (s.historySaving) "New notifications are saved as they arrive" else "Paused: nothing new is saved", checked = s.historySaving, onChange = Prefs::setHistorySaving)
                 LinkRow(
-                    "Notification access", icon = RowIcon(MaterialShapes.Gem, Icons.Rounded.Key, Tone.TERTIARY), subtitle =
+                    "Notification access", icon = RowIcon(Icons.Rounded.Key, Tone.TERTIARY), subtitle =
                     if (granted) "Allowed" else "Not allowed. Recall can't see notifications yet",
                 ) { openListenerSettings(context) }
             }
@@ -774,11 +849,11 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
                 ChoiceRow(
                     "Save from",
                     listOf(HistoryMode.ALL_EXCEPT to "All apps", HistoryMode.ONLY to "Chosen apps"),
-                    s.historyMode, RowIcon(MaterialShapes.Clover4Leaf, Icons.Rounded.Apps, Tone.SECONDARY), Prefs::setHistoryMode,
+                    s.historyMode, RowIcon(Icons.Rounded.Apps, Tone.SECONDARY), Prefs::setHistoryMode,
                 )
                 LinkRow(
                     if (s.historyMode == HistoryMode.ALL_EXCEPT) "Excluded apps" else "Chosen apps",
-                    icon = RowIcon(MaterialShapes.Sunny, if (s.historyMode == HistoryMode.ALL_EXCEPT) Icons.Rounded.Block else Icons.Rounded.Check, Tone.PRIMARY),
+                    icon = RowIcon(if (s.historyMode == HistoryMode.ALL_EXCEPT) Icons.Rounded.Block else Icons.Rounded.Check, Tone.PRIMARY),
                     subtitle =
                     when {
                         s.historyMode == HistoryMode.ALL_EXCEPT && s.historyExcluded.isEmpty() -> "None. Every app is saved"
@@ -789,7 +864,7 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
                     onClick = chooseApps,
                 )
                 SwitchRow(
-                    "Skip silent notifications", icon = RowIcon(MaterialShapes.Pill, Icons.Rounded.NotificationsOff, Tone.TERTIARY), subtitle = "Low-priority ones that arrive without sound, like promotions and updates",
+                    "Skip silent notifications", icon = RowIcon(Icons.Rounded.NotificationsOff, Tone.TERTIARY), subtitle = "Low-priority ones that arrive without sound, like promotions and updates",
                     checked = s.historySkipSilent, onChange = Prefs::setHistorySkipSilent,
                 )
             }
@@ -798,7 +873,7 @@ internal fun HistorySettingsScreen(onBack: () -> Unit, chooseApps: () -> Unit) {
         item { Section("Storage") }
         item {
             Group {
-                ChoiceRow("Keep for", listOf(7 to "7 days", 30 to "30 days", 90 to "90 days", 365 to "1 year"), s.historyDays, RowIcon(MaterialShapes.Cookie6Sided, Icons.Rounded.Schedule, Tone.SECONDARY)) {
+                ChoiceRow("Keep for", listOf(30 to "30 days", 90 to "90 days", 365 to "1 year", 0 to "Forever"), s.historyDays, RowIcon(Icons.Rounded.Schedule, Tone.SECONDARY)) {
                     Prefs.setHistoryDays(it)
                     Thread { db.prune(it) }.start()
                 }

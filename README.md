@@ -17,7 +17,8 @@ Recall saves every notification as it arrives, so you can find what you swiped a
 - Conversation view with chat bubbles
 - Swipe to delete (with undo); long-press to copy, open the app, or stop saving it
 - Choose which apps to save: everything except some apps, or only the apps you pick
-- Skip silent (low-priority) notifications, pause saving, and keep history for 7 days, 30 days, 90 days or a year
+- Skip silent (low-priority) notifications, pause saving, and keep history for 30 days, 90 days, a year or forever
+- Filter by date: today, yesterday, last 7 or 30 days, or any range from a calendar; older notifications load as you scroll
 
 **Extras** (need Recall's accessibility helper)
 - Charging animation in three styles: Ring, Wave and Pulse

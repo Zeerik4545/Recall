@@ -25,7 +25,7 @@ data class Settings(
     val chargeEnabled: Boolean = false,
     val chargeStyle: ChargeStyle = ChargeStyle.RING,
     val chargeDurationMs: Int = 3000,
-    val historyDays: Int = 30,
+    val historyDays: Int = 365,
     val historySaving: Boolean = true,
     val historyMode: HistoryMode = HistoryMode.ALL_EXCEPT,
     /** Apps not saved in ALL_EXCEPT mode. */
@@ -84,7 +84,7 @@ object Prefs {
         chargeEnabled = sp.getBoolean("charge_enabled", false),
         chargeStyle = runCatching { ChargeStyle.valueOf(sp.getString("charge_style", "RING")!!) }.getOrDefault(ChargeStyle.RING),
         chargeDurationMs = sp.getInt("charge_duration", 3000),
-        historyDays = sp.getInt("history_days", 30),
+        historyDays = sp.getInt("history_days", 365),
         historySaving = sp.getBoolean("history_saving", true),
         historyMode = runCatching { HistoryMode.valueOf(sp.getString("history_mode", "ALL_EXCEPT")!!) }.getOrDefault(HistoryMode.ALL_EXCEPT),
         // System UI and Android itself mostly post battery and USB notices, so they start excluded.

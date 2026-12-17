@@ -371,11 +371,14 @@ internal fun Tone.strong() = when (this) {
     Tone.TERTIARY -> MaterialTheme.colorScheme.tertiary
 }
 
-/** A small coloured shape icon at the start of a settings row. */
-internal class RowIcon(val shape: RoundedPolygon, val icon: ImageVector, val tone: Tone) {
+/**
+ * A small tinted icon at the start of a settings row. Settings favour restraint, so every row
+ * uses the same circle; the colour family groups related rows.
+ */
+internal class RowIcon(val icon: ImageVector, val tone: Tone) {
     @Composable
     fun Draw() {
-        ShapeIcon(shape, icon, 40.dp, tone.container(), tone.onContainer())
+        ShapeIcon(MaterialShapes.Circle, icon, 40.dp, tone.container(), tone.onContainer())
         Spacer(Modifier.width(16.dp))
     }
 }
@@ -397,27 +400,34 @@ internal fun rememberMorphShape(from: RoundedPolygon, to: RoundedPolygon, select
     return MorphShape(morph, p)
 }
 
-/** Every app gets its own shape and colour family, so the feed is easy to scan. */
-internal val AppShapes = listOf(
-    MaterialShapes.Cookie9Sided, MaterialShapes.Clover4Leaf, MaterialShapes.Sunny, MaterialShapes.Gem,
-    MaterialShapes.Cookie6Sided, MaterialShapes.SoftBurst, MaterialShapes.Pentagon, MaterialShapes.Clover8Leaf,
-    MaterialShapes.Cookie4Sided, MaterialShapes.Puffy,
-)
-
-internal fun appShape(pkg: String) = AppShapes[Math.floorMod(pkg.hashCode(), AppShapes.size)]
-internal fun appTone(pkg: String) = Tone.entries[Math.floorMod(pkg.hashCode() / 7, Tone.entries.size)]
+/**
+ * True when the user has turned animations off (Developer options or Accessibility "Remove
+ * animations"). Decorative motion stops; state changes happen immediately.
+ */
+@Composable
+internal fun rememberReducedMotion(): Boolean {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember {
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+}
 
 /** Squishes slightly while pressed, then springs back. */
 @Composable
 internal fun Modifier.pressScale(source: MutableInteractionSource): Modifier {
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.95f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "press")
+    if (rememberReducedMotion()) return this
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "press")
     return this.graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
-/** A blob that keeps morphing through Material's shapes, for empty states. */
+/** A blob that slowly morphs through Material's shapes, for empty states. Still when motion is reduced. */
 @Composable
 internal fun MorphingBlob(icon: ImageVector, size: Dp) {
+    if (rememberReducedMotion()) {
+        ShapeIcon(MaterialShapes.Cookie9Sided, icon, size)
+        return
+    }
     val shapes = remember {
         listOf(MaterialShapes.Cookie9Sided, MaterialShapes.Clover4Leaf, MaterialShapes.Sunny, MaterialShapes.SoftBurst, MaterialShapes.Puffy)
     }
